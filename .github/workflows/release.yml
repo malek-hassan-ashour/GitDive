@@ -1,0 +1,204 @@
+name: GitDive Android CI & Release
+
+on:
+  push:
+    branches: [ main, master ]
+    tags:
+      - 'v*'
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      build_release:
+        description: 'Build signed Release APK (requires GitDive signing secrets)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: Build Debug APK & Run Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Ensure Android SDK 35 & Build Tools 36.0.0
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run JVM unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Prepare Debug APK artifact
+        id: debug-apk
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          mkdir -p dist
+          cp "$APK" dist/GitDive-debug.apk
+          sha256sum dist/GitDive-debug.apk > dist/GitDive-debug.apk.sha256
+          echo "apk-dir=dist" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GitDive-debug-apk
+          path: ${{ steps.debug-apk.outputs.apk-dir }}
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Build, Verify & Publish Signed Release APK
+    needs: ci
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.build_release == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify required signing secrets exist
+        env:
+          HAS_KEYSTORE: ${{ secrets.GITDIVE_KEYSTORE_BASE64 != '' }}
+          HAS_STORE_PASS: ${{ secrets.GITDIVE_STORE_PASSWORD != '' }}
+          HAS_KEY_ALIAS: ${{ secrets.GITDIVE_KEY_ALIAS != '' }}
+          HAS_KEY_PASS: ${{ secrets.GITDIVE_KEY_PASSWORD != '' }}
+        run: |
+          set +x
+          if [ "$HAS_KEYSTORE" != "true" ] || [ "$HAS_STORE_PASS" != "true" ] || [ "$HAS_KEY_ALIAS" != "true" ] || [ "$HAS_KEY_PASS" != "true" ]; then
+            echo "::error::Missing required GitDive release signing secrets (GITDIVE_KEYSTORE_BASE64, GITDIVE_STORE_PASSWORD, GITDIVE_KEY_ALIAS, GITDIVE_KEY_PASSWORD). Release signing will NOT fall back to a debug or auto-generated keystore."
+            exit 1
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Ensure Android SDK 35 & Build Tools 36.0.0
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Decode temporary Release Keystore
+        env:
+          GITDIVE_KEYSTORE_BASE64: ${{ secrets.GITDIVE_KEYSTORE_BASE64 }}
+        run: |
+          set +x
+          printf '%s' "$GITDIVE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "${{ runner.temp }}/gitdive-release.jks"
+          chmod 600 "${{ runner.temp }}/gitdive-release.jks"
+          test -s "${{ runner.temp }}/gitdive-release.jks"
+
+      - name: Build Signed Release APK
+        env:
+          GITDIVE_KEYSTORE_PATH: ${{ runner.temp }}/gitdive-release.jks
+          GITDIVE_STORE_PASSWORD: ${{ secrets.GITDIVE_STORE_PASSWORD }}
+          GITDIVE_KEY_ALIAS: ${{ secrets.GITDIVE_KEY_ALIAS }}
+          GITDIVE_KEY_PASSWORD: ${{ secrets.GITDIVE_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK signature & certificate SHA-256
+        id: verify-apk
+        env:
+          EXPECTED_SHA256: ${{ secrets.GITDIVE_CERT_SHA256 }}
+        run: |
+          set +x
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER="$SDK_ROOT/build-tools/35.0.0/apksigner"
+          CERT_INFO=$("$APKSIGNER" verify --verbose --print-certs "$APK")
+          echo "$CERT_INFO"
+
+          if echo "$CERT_INFO" | grep -qi "Android Debug"; then
+            echo "::error::Release APK appears to be signed with a Debug certificate!"
+            exit 1
+          fi
+
+          ACTUAL_SHA256=$(echo "$CERT_INFO" | grep -i "Signer #1 certificate SHA-256 digest:" | awk '{print $NF}' | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          test -n "$ACTUAL_SHA256"
+
+          if [ -n "$EXPECTED_SHA256" ]; then
+            NORM_EXPECTED=$(echo "$EXPECTED_SHA256" | tr -d ': ' | tr '[:upper:]' '[:lower:]')
+            if [ "$ACTUAL_SHA256" != "$NORM_EXPECTED" ]; then
+              echo "::error::Release APK SHA-256 certificate fingerprint does not match GITDIVE_CERT_SHA256!"
+              exit 1
+            fi
+            echo "Verified signing certificate SHA-256 matches GITDIVE_CERT_SHA256."
+          fi
+
+          VERSION="${GITHUB_REF_NAME:-manual}"
+          mkdir -p dist-release
+          OUT_APK="dist-release/GitDive-${VERSION}-release.apk"
+          cp "$APK" "$OUT_APK"
+          sha256sum "$OUT_APK" > "${OUT_APK}.sha256"
+          echo "out-apk=$OUT_APK" >> "$GITHUB_OUTPUT"
+          echo "out-sha=${OUT_APK}.sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${{ runner.temp }}/gitdive-release.jks"
+
+      - name: Upload Signed Release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GitDive-release-apk
+          path: dist-release/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          APK_FILE="${{ steps.verify-apk.outputs.out-apk }}"
+          SHA_FILE="${{ steps.verify-apk.outputs.out-sha }}"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" "$SHA_FILE" --clobber
+          else
+            gh release create "$TAG" "$APK_FILE" "$SHA_FILE" \
+              --title "GitDive ${TAG}" \
+              --notes "GitDive ${TAG} signed Android release built and verified automatically via GitHub Actions.\n\nCopyright © 2026 Malek Hassan Ashour. "
+          fi
