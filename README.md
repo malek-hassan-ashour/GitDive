@@ -1,67 +1,46 @@
 # GitDive
 
-**A native Android app for finding open-source Android apps on GitHub.**
+**An open-source store for open-source Android apps.**
 
-GitDive searches GitHub repositories, checks whether a project actually publishes an installable APK, and downloads it through Android's own download manager. Every repository is labelled with what it really is: an app you can install, a repository with releases but no APK, source only, or a state it could not check.
+Search GitHub Releases and F-Droid from one native app, check every APK before it touches your phone,
+and give a repository with zero stars the same chance as a famous one.
 
-[![Stars](https://img.shields.io/github/stars/malek-hassan-ashour/GitDive?style=for-the-badge&color=e3b341&logo=github&logoColor=white)](https://github.com/malek-hassan-ashour/GitDive)
+[![Latest release](https://img.shields.io/github/v/release/malek-hassan-ashour/GitDive?style=for-the-badge&label=latest%20release&color=2ea043&logo=github&logoColor=white)](https://github.com/malek-hassan-ashour/GitDive/releases/latest)
+[![Release date](https://img.shields.io/github/release-date/malek-hassan-ashour/GitDive?style=for-the-badge&label=released&color=0b7285)](https://github.com/malek-hassan-ashour/GitDive/releases)
+[![Downloads](https://img.shields.io/github/downloads/malek-hassan-ashour/GitDive/total?style=for-the-badge&color=0b7285&logo=github&logoColor=white)](https://github.com/malek-hassan-ashour/GitDive/releases)
+[![Stars](https://img.shields.io/github/stars/malek-hassan-ashour/GitDive?style=for-the-badge&color=e3b341&logo=github&logoColor=white)](https://github.com/malek-hassan-ashour/GitDive/stargazers)
 [![Forks](https://img.shields.io/github/forks/malek-hassan-ashour/GitDive?style=for-the-badge&color=6c5ce7&logo=github&logoColor=white)](https://github.com/malek-hassan-ashour/GitDive/forks)
 [![Last commit](https://img.shields.io/github/last-commit/malek-hassan-ashour/GitDive?style=for-the-badge&color=6c5ce7&logo=git&logoColor=white)](https://github.com/malek-hassan-ashour/GitDive/commits/main)
 [![Android](https://img.shields.io/badge/android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white)](#requirements)
 [![Kotlin](https://img.shields.io/badge/kotlin-2.0.21-7f52ff?style=for-the-badge&logo=kotlin&logoColor=white)](#tech-stack)
 [![Jetpack Compose](https://img.shields.io/badge/jetpack%20compose-material%203-4285f4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](#tech-stack)
 
+Every badge above is live. The release badge and the download counter update on their own the moment a new version is published.
+
 ---
 
 ## Why GitDive
 
-GitHub is where open-source Android apps actually ship, but GitHub was never built for browsing them. It shows what people already starred, and it does not tell you whether a repository publishes something you can install.
+F-Droid only shows what F-Droid builds, and GitHub only shows what people already starred. GitDive reads both and ranks by what is real: release dates, update activity and freshness, not just stars. New apps and small repositories stay visible.
 
-GitDive reads the GitHub API and answers that question directly. A repository is marked **ready to install** only when its latest release really contains an APK asset. Otherwise it says release, source only, or unknown. Nothing is guessed and no counter is invented.
+- **Apps and Projects are separated.** An installable release and a source-only repository are different things, and the app treats them that way. Search across both with the `All` scope when you want everything.
+- **Fresh Discover.** A feed built on real publication timestamps: last hour, today, this week, new releases, recently updated.
+- **A download engine that checks its work.** HTTPS only, redirects validated hop by hop against a trusted host list, staged in a temporary `.part` file with range resume, SHA-256 verified, package ID and signing certificate inspected before you install.
+- **No account, no tracking.** Favorites, collections, follows, search history and download records live on the device in Room. No analytics SDK, no login, no cloud sync.
 
-## What it does
+## Features
 
-### Home
-
-A search entry point, a hero banner, a category grid (Android, Web, Media, Libraries, Games), one **Suggested for you** card, a trending carousel, and a short note on where the apps come from.
-
-- Suggested walks the built-in catalog in order and shows the first entry whose latest release contains a real APK. If none can be verified, for example when the API is rate limited, it falls back to three catalog entries with no stats attached.
-- Trending is a live GitHub search for `topic:android-app stars:>100`, sorted by stars, first 12 results.
-
-### Discover
-
-Ten categories (Android, Media, Privacy, Communication, Productivity, Developer Tools, Utilities, Web, Games, Libraries), each backed by its own GitHub topic queries, with an **Apps / Projects / All** filter. Results from all of a category's queries are merged, de-duplicated and sorted by stars, up to 30 per category.
-
-### Search
-
-Free-text GitHub search with a 500 ms debounce and a two-character minimum. Scope is **All** or **Apps** (Apps adds `topic:android` to the query). Results page in with Load more. The last eight searches are kept on the device and can be cleared.
-
-### Repository detail
-
-Header with avatar, name, state badge, license, language and description, then stars, forks, open issues and last push. Below that: topics, the full release list with each asset's size and download count, a download button per asset, the README rendered as Markdown with images, and a favourite toggle.
-
-### Downloads
-
-Downloads are real system downloads. Each one is enqueued through Android's `DownloadManager` into `Download/GitDive/`, with live progress read back from the system. A finished APK opens the system installer; any other file opens with whatever app handles it. The screen keeps the last 50 records and lets you remove them.
-
-### Library
-
-Saved favourites, stored on the device, plus four editorial collections built from a curated catalog of 21 real open-source Android apps.
-
-### Settings
-
-Arabic (the default) or English with proper RTL layout, system / light / dark theme, an optional GitHub personal access token, cache controls that show how many API calls the app has made this hour, and the app version.
-
-### Honest content states
-
-| State | Meaning | Rule in the code |
-| :-- | :-- | :-- |
-| Ready to install | The latest release ships an APK | An `.apk` asset between 300 KB and 400 MB whose upload state is not `failure` |
-| Release | Releases exist, but no APK | The latest release has no matching APK asset |
-| Source only | No releases at all | The release list came back empty |
-| Unknown | Not checked | The release lookup failed, for example on a rate limit |
-
-Stable releases are sorted ahead of prereleases before this check, so a stable release wins when both exist.
+| | |
+| :-- | :-- |
+| **Discover** | Hero and search entry, category grid, Suggested and Trending this week, an honest privacy card, and a fresh-window feed |
+| **Fresh Discover** | Time-window explorer backed by GitHub qualifiers: last hour, today, this week, new releases, recently updated, with an honest empty state when a query is rate limited |
+| **Search** | Free-text search with `Apps` / `Projects` / `All` scope, sorted by newest or best match, merging GitHub and F-Droid results with a source badge on every card |
+| **Details** | Full repository metadata, release history with assets and sizes, README rendering, license, and an F-Droid card with version, size, SHA-256 and a direct download |
+| **Downloads** | WorkManager queue, parallel segments, pause, resume, checksum verification, an expandable per-download verification log, and an install button that only appears after verification |
+| **Library** | Favorites, custom collections, followed repositories, search history, and JSON export / import |
+| **Settings** | Six sections: Appearance, Language, Network, Downloads, Data, About |
+| **Appearance** | System / light / dark, five accent palettes, 90 to 120 percent text scaling |
+| **Language** | Full English and Arabic, with proper RTL layout |
 
 ## Requirements
 
@@ -69,105 +48,118 @@ Stable releases are sorted ahead of prereleases before this check, so a stable r
 | :-- | :-- |
 | Android | 8.0 Oreo (API 26) and newer |
 | Package | `com.gitdive.app` |
-| Permissions | `INTERNET`, `REQUEST_INSTALL_PACKAGES` |
-| Network | HTTPS to `api.github.com` only |
-| Account | None |
+| Architecture | Universal APK, no ABI split |
+| Permissions | `INTERNET`, `REQUEST_INSTALL_PACKAGES`, `POST_NOTIFICATIONS`, `WAKE_LOCK`, `RECEIVE_BOOT_COMPLETED`, foreground data-sync service |
+| Network | HTTPS to `api.github.com`, `f-droid.org`, F-Droid mirrors and GitHub release hosts; the UI falls back to cached results when the network is gone |
 
-No release has been published yet, so there is no APK to download from this page at the moment. Build it from source below.
+## Install
+
+1. Open the [latest release](https://github.com/malek-hassan-ashour/GitDive/releases/latest) and download the `.apk` asset.
+2. Allow your browser or file manager to install unknown apps when Android asks.
+3. Open the downloaded file and confirm the install.
+
+GitDive asks for `REQUEST_INSTALL_PACKAGES` so it can hand a verified APK to the system package installer. It never installs anything silently: every install is a tap you make, confirmed by Android.
 
 ## Build from source
 
-You need JDK 17 or newer and the Android SDK with platform 35. The Gradle wrapper fetches Gradle 8.9 on first run.
+You need JDK 17 and the Android SDK with platform 35.
 
 ```bash
 git clone https://github.com/malek-hassan-ashour/GitDive.git
 cd GitDive
 
+# debug build
 ./gradlew :app:assembleDebug
-# APK: app/build/outputs/apk/debug/app-debug.apk
+
+# unit tests
+./gradlew :app:testDebugUnitTest
+
+# signed release build
+export GITDIVE_KEYSTORE_PATH=/path/to/keystore.jks
+export GITDIVE_STORE_PASSWORD=...
+export GITDIVE_KEY_ALIAS=upload
+export GITDIVE_KEY_PASSWORD=...
+./gradlew :app:assembleRelease
 ```
 
-`assembleRelease` minifies and shrinks resources, but the Gradle file declares no `signingConfig`, so it produces an unsigned APK. Signed builds come from the GitHub Actions workflow in `.github/workflows/release.yml`, which decodes a keystore from repository secrets, builds, verifies the signing certificate, and publishes the APK and its SHA-256 with a GitHub Release on a `v*` tag.
+Release signing reads `GITDIVE_KEYSTORE_PATH`, `GITDIVE_STORE_PASSWORD`, `GITDIVE_KEY_ALIAS` and `GITDIVE_KEY_PASSWORD` from Gradle properties or environment variables. No keystore or secret is committed, and a release build stays unsigned rather than falling back to a debug key.
+
+GitHub Actions runs the unit tests and a debug build on every push and pull request, and builds a signed release APK for `v*` tags using the `GITDIVE_KEYSTORE_BASE64`, `GITDIVE_STORE_PASSWORD`, `GITDIVE_KEY_ALIAS` and `GITDIVE_KEY_PASSWORD` repository secrets.
 
 ## Tech stack
 
-Versions as declared in `gradle/libs.versions.toml`, `app/build.gradle.kts` and the Gradle wrapper.
-
-| Layer | What is used |
+| Layer | Libraries |
 | :-- | :-- |
-| Language | Kotlin 2.0.21, coroutines 1.9.0, Java 17 target |
-| UI | Jetpack Compose (BOM 2024.10.01), Material 3, material-icons-extended, Navigation Compose 2.8.4 |
-| Architecture | Single activity, MVVM with `ViewModel` and `StateFlow`, a repository layer, and a manual service locator (`AppContainer`) |
-| Network | Retrofit 2.11.0 with the kotlinx.serialization converter, OkHttp 4.12.0, kotlinx.serialization 1.7.3 |
-| Storage | DataStore Preferences 1.1.1 for settings, favourites and download records. No database. |
-| Images | Coil 2.7.0 |
-| Markdown | Markwon 4.6.2 with the Coil image plugin |
-| Build | Android Gradle Plugin 8.7.3, Gradle 8.9, compileSdk 35, minSdk 26, targetSdk 35 |
+| Language | Kotlin 2.0.21, Coroutines 1.9.0, Java 17 target |
+| UI | Jetpack Compose (BOM 2024.10.01), Material 3, Navigation Compose 2.8.4, Lifecycle 2.8.7 |
+| Architecture | MVVM, repository pattern, a manual `AppContainer` built in the application class |
+| Storage | Room 2.7.0 (KSP 2.0.21-1.0.28) for library and downloads, DataStore Preferences 1.1.1 for settings |
+| Background work | WorkManager 2.10.0 for verified downloads, with foreground notifications and boot resume |
+| Network | Retrofit 2.11.0, OkHttp 4.12.0, kotlinx.serialization 1.7.3 |
+| Images and markdown | Coil 2.7.0, Markwon 4.6.2 |
+| Build | Android Gradle Plugin 8.7.3, Gradle 8.9, compileSdk 35, minSdk 26 |
+| Tests | JUnit 4.13.2, Robolectric 4.14.1, Compose UI Test, MockWebServer, Room and WorkManager test artifacts |
 
 ## Project layout
 
 ```text
 app/src/main/java/com/gitdive/app/
-├── GitDiveApplication.kt        Application and AppContainer (service locator)
-├── MainActivity.kt              Single activity, theme, language and RTL wiring
 ├── data/
-│   ├── AppRepository.kt         Cache, API call budget, error mapping, content states
-│   ├── Catalog.kt               Curated catalog and editorial collections
-│   ├── Categories.kt            Category taxonomy and its GitHub queries
-│   ├── local/                   SettingsStore, DownloadsTracker (DataStore)
-│   ├── model/Models.kt          Domain models and GitHub API DTOs
-│   └── remote/                  Retrofit service and OkHttp client
+│   ├── download/   DownloadEngine, VerifiedDownloadWorker, ParallelDownloader,
+│   │               DownloadVerifier (host allowlist, SHA-256, APK inspection),
+│   │               notification helper, pause/resume/cancel and boot receivers
+│   ├── local/      SettingsStore (DataStore), Room database, entities and DAOs
+│   ├── model/      Shared models for GitHub and F-Droid
+│   ├── remote/     GitHub and F-Droid clients, F-Droid index-v2 streaming parser
+│   ├── AppRepository        search, discover, categories, repository detail, source merging
+│   └── LibraryRepository    favorites, collections, follows, history, downloads
 ├── ui/
-│   ├── AppStrings.kt            All UI copy in Arabic and English
-│   ├── components/              Shared cards, badges, empty and error states
-│   ├── nav/AppNavHost.kt        Routes and bottom navigation
-│   ├── screens/                 home, discover, search, downloads, library, repo, settings
-│   └── theme/                   Colors, typography, theme
-└── util/Formatters.kt           Star counts, file sizes, relative dates
+│   ├── screens/    home, discover, search, repo detail, downloads, library, settings
+│   ├── components/ shared cards, badges, headers, empty and error states
+│   ├── nav/        nav host and floating nav bar
+│   └── theme/      colours, accents, typography
+└── util/           formatting helpers
+
+app/src/test/java/com/gitdive/app/   repository, verifier, database and Compose screen tests
 ```
 
-## How the GitHub API is used
+## Privacy and security
 
-- Endpoints: `search/repositories`, `repos/{owner}/{repo}`, `repos/{owner}/{repo}/releases`, `repos/{owner}/{repo}/readme`.
-- Anonymous requests are limited to 60 per hour. Settings accepts a personal access token, which raises the limit to 5,000 per hour.
-- Every response is cached in memory for 10 minutes, and the app counts the API calls it makes in the current hour. Settings shows that count and can clear the cache.
-- Failures are mapped to four cases the UI can explain: rate limit, not found, network, generic.
+- All library state stays on the device. There is no account system and no telemetry.
+- Downloads are HTTPS only. Every redirect hop is checked against an allowlist of GitHub release hosts, `f-droid.org` and its mirrors, and a request that leaves it is refused.
+- Files stream to a `.part` file with range resume, then SHA-256 is compared against the published digest when one exists, and the APK's package ID and signing certificate are read through `PackageManager` before the install button unlocks.
+- The optional GitHub token in Settings is stored in DataStore on the device and is only sent to `api.github.com`.
 
-## Privacy
-
-- No account, no analytics, no crash reporting, no third-party network calls. The only host the app contacts is `api.github.com`.
-- Favourites, recent searches, download records and the optional token are stored in the app's DataStore on the device.
-- Downloads go to the public `Download/GitDive/` folder, so other apps can read them. Android's download manager performs the transfer and posts a completion notification.
-- `REQUEST_INSTALL_PACKAGES` exists only so a downloaded APK can be handed to the system installer. Nothing installs silently: Android shows its own confirmation.
-- The app does not exclude its data from Android's system backup.
+Read [SECURITY.md](SECURITY.md) for the details.
 
 ## Roadmap
 
-- [x] GitHub search, categories, and repository detail with releases and README
-- [x] Honest content states and a real download pipeline
-- [x] Arabic and English UI with RTL
-- [ ] Release signing configuration in the Gradle build
-- [ ] Unit tests
-- [ ] Export and import for the library
+- [x] Package `com.gitdive.app` and the 1.0.0 release
+- [x] Room-backed library with favorites, collections, follows, search history and download records
+- [x] F-Droid search, package cards and merged source results
+- [x] Verified downloads on WorkManager with pause, resume and install
+- [x] Six-section settings in Arabic and English
+- [ ] Opt-in notifications when a followed repository publishes a release
+- [ ] Exportable verification logs
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) for build steps, the project layout and what a pull request should include. All UI text lives in one Kotlin file, so add both Arabic and English when you add a string.
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first. For a bug report, include your Android version, the app version from Settings, and whether the device is in English or Arabic.
 
-## Security
-
-Found a vulnerability? Follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
+Security issues: follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
 
 ## Data sources
 
 - [GitHub REST API](https://docs.github.com/rest)
+- [F-Droid](https://f-droid.org) index v2 and package APIs
+- Featured app: [DROP](https://github.com/malek-hassan-ashour/Drop)
 
 ## License
 
-No `LICENSE` file has been committed, so all rights remain with the author, Malek Hassan Ashour. Third-party libraries and the repositories GitDive lists keep their own licenses.
+No `LICENSE` file has been committed yet, so all rights remain with the author, Malek Hassan Ashour. Third-party libraries and the repositories GitDive lists keep their own licenses.
 
 ## Star it, fork it, share it
 
-If GitDive is useful to you, a star helps other people find it. Fork it if you want to change something: the build steps above are everything you need, and pull requests are welcome. And if you know someone who installs apps from GitHub, send it their way. That is how a small open-source project gets found.
+If GitDive is useful to you, a star helps other people find it. Fork it if you want to change something: the build steps above are everything you need, and pull requests are welcome. And if you know someone who installs apps from GitHub or F-Droid, send it their way. That is how a small open-source project gets found.
 
 Built by Malek Hassan Ashour · Kotlin and Jetpack Compose
