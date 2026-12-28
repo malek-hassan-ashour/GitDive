@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <external-path
-        name="downloads"
+        name="public_downloads"
         path="Download/GitDive/" />
+    <external-files-path
+        name="app_external_downloads"
+        path="downloads/" />
+    <files-path
+        name="app_internal_downloads"
+        path="downloads/" />
 </paths>
