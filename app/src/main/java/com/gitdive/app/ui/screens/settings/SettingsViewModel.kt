@@ -3,7 +3,12 @@ package com.gitdive.app.ui.screens.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.gitdive.app.AppContainer
+import com.gitdive.app.data.LibraryImportResult
+import com.gitdive.app.data.local.AccentPalette
+import com.gitdive.app.data.local.AppLanguage
 import com.gitdive.app.data.local.AppSettings
+import com.gitdive.app.data.local.StorageLocation
+import com.gitdive.app.data.local.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -26,12 +31,32 @@ class SettingsViewModel(
         cacheCount.value = container.cacheSize()
     }
 
-    fun setLanguage(language: com.gitdive.app.data.local.AppLanguage) {
+    fun setLanguage(language: AppLanguage) {
         viewModelScope.launch { container.settings.setLanguage(language) }
     }
 
-    fun setTheme(mode: com.gitdive.app.data.local.ThemeMode) {
+    fun setTheme(mode: ThemeMode) {
         viewModelScope.launch { container.settings.setTheme(mode) }
+    }
+
+    fun setAccentPalette(palette: AccentPalette) {
+        viewModelScope.launch { container.settings.setAccentPalette(palette) }
+    }
+
+    fun setFontScalePercent(percent: Int) {
+        viewModelScope.launch { container.settings.setFontScalePercent(percent) }
+    }
+
+    fun setWifiOnly(enabled: Boolean) {
+        viewModelScope.launch { container.settings.setWifiOnlyDownloads(enabled) }
+    }
+
+    fun setVerifyChecksums(enabled: Boolean) {
+        viewModelScope.launch { container.settings.setVerifyChecksums(enabled) }
+    }
+
+    fun setStorageLocation(location: StorageLocation) {
+        viewModelScope.launch { container.settings.setStorageLocation(location) }
     }
 
     fun tokenLooksValid(token: String): Boolean {
@@ -54,7 +79,15 @@ class SettingsViewModel(
         cacheCount.value = 0
     }
 
-    fun refreshCacheCount() {
-        cacheCount.value = container.cacheSize()
+    fun clearHistory(onDone: () -> Unit) {
+        viewModelScope.launch {
+            container.library.clearSearchHistory()
+            onDone()
+        }
     }
+
+    suspend fun exportLibraryJson(): String = container.library.exportLibraryJson()
+
+    suspend fun importLibraryJson(raw: String): LibraryImportResult =
+        container.library.importLibraryJson(raw)
 }
