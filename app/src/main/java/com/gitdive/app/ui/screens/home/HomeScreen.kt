@@ -2,31 +2,38 @@ package com.gitdive.app.ui.screens.home
 
 import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -40,33 +47,48 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
 import com.gitdive.app.AppContainer
+import com.gitdive.app.R
 import com.gitdive.app.data.APP_CATALOG
 import com.gitdive.app.data.HOME_CATEGORY_ORDER
-import com.gitdive.app.data.findCategory
-import com.gitdive.app.data.model.ContentState
+import com.gitdive.app.data.model.AppException
 import com.gitdive.app.data.model.RepoCard
 import com.gitdive.app.ui.LocalAppStrings
+import com.gitdive.app.ui.components.AppCard
 import com.gitdive.app.ui.components.Avatar
 import com.gitdive.app.ui.components.CategoryTile
 import com.gitdive.app.ui.components.ErrorBox
 import com.gitdive.app.ui.components.GitDiveLogo
 import com.gitdive.app.ui.components.LoadingBox
 import com.gitdive.app.ui.components.SectionHeader
+import com.gitdive.app.ui.components.SourceBadge
 import com.gitdive.app.ui.components.StateBadge
 import com.gitdive.app.ui.components.TrendingCard
 import com.gitdive.app.ui.components.UiState
+import com.gitdive.app.ui.components.appCardBorder
 import com.gitdive.app.ui.components.categoryColor
 import com.gitdive.app.ui.components.categoryIcon
 import com.gitdive.app.ui.components.categoryLabel
 import com.gitdive.app.ui.components.vmFactory
+import com.gitdive.app.ui.theme.AmberStar
+import com.gitdive.app.ui.theme.BrandCyan
 import com.gitdive.app.ui.theme.BrandNavy
 import com.gitdive.app.ui.theme.BrandNavyDeep
+import com.gitdive.app.ui.theme.GreenDarkBg
+import com.gitdive.app.ui.theme.GreenDarkFg
+import com.gitdive.app.ui.theme.GreenSoft
+import com.gitdive.app.ui.theme.GreenVibrant
+import com.gitdive.app.ui.theme.LocalIsDarkTheme
 import com.gitdive.app.util.Fmt
 import kotlinx.coroutines.launch
 
@@ -81,41 +103,79 @@ fun HomeScreen(
     val vm: HomeViewModel = viewModel(factory = vmFactory { HomeViewModel(container.repository) })
     val featured by vm.featured.collectAsState()
     val trending by vm.trending.collectAsState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val strings = LocalAppStrings.current
 
+    HomeScreenContent(
+        featured = featured,
+        trending = trending,
+        onOpenSearch = onOpenSearch,
+        onOpenDiscover = onOpenDiscover,
+        onOpenSettings = onOpenSettings,
+        onOpenRepo = onOpenRepo,
+        onRetry = { vm.refresh() },
+        onDownloadFeatured = { card ->
+            val apk = card.release?.apk ?: return@HomeScreenContent
+            scope.launch {
+                container.downloads.enqueue(
+                    owner = card.owner,
+                    repo = card.repo,
+                    assetName = apk.name,
+                    size = apk.size,
+                    contentType = "application/vnd.android.package-archive",
+                    url = apk.url,
+                    source = card.source.name.lowercase(),
+                    expectedSha256 = apk.sha256,
+                    expectedPackageId = card.fdroidPackage
+                )
+                Toast.makeText(context, strings.downloadStarted, Toast.LENGTH_SHORT).show()
+            }
+        }
+    )
+}
+
+@Composable
+fun HomeScreenContent(
+    featured: UiState<RepoCard?>,
+    trending: UiState<List<RepoCard>>,
+    onOpenSearch: () -> Unit,
+    onOpenDiscover: (String?) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenRepo: (String, String) -> Unit,
+    onRetry: () -> Unit,
+    onDownloadFeatured: (RepoCard) -> Unit
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 12.dp)
+            .padding(bottom = 20.dp)
+            .testTag("home_screen")
     ) {
-        HomeHeader(
-            onOpenSettings = onOpenSettings
-        )
+        HomeHeader(onOpenSettings = onOpenSettings)
         SearchBarRow(onOpenSearch = onOpenSearch, onOpenDiscover = { onOpenDiscover(null) })
         Spacer(Modifier.height(16.dp))
         HeroBanner(onCta = { onOpenDiscover(null) })
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(18.dp))
         CategorySection(onOpenDiscover = onOpenDiscover)
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
         SuggestedSection(
             state = featured,
             onOpenRepo = onOpenRepo,
-            onRetry = { vm.refresh() },
-            container = container
+            onRetry = onRetry,
+            onDownload = onDownloadFeatured
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
         TrendingSection(
             state = trending,
             onOpenRepo = onOpenRepo,
-            onRetry = { vm.refresh() }
+            onRetry = onRetry
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(18.dp))
         SecurityBanner()
     }
 }
-
-/* -------------------- header + search -------------------- */
 
 @Composable
 private fun HomeHeader(onOpenSettings: () -> Unit) {
@@ -127,33 +187,42 @@ private fun HomeHeader(onOpenSettings: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            GitDiveLogo(Modifier.size(40.dp))
-            Spacer(Modifier.width(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+            GitDiveLogo(Modifier.size(42.dp))
+            Spacer(Modifier.width(12.dp))
             Column {
                 Text(
                     text = "GitDive",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.ExtraBold
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
                     text = strings.tagline,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
         Surface(
-            modifier = Modifier.clickable(onClick = onOpenSettings),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer
+            modifier = Modifier
+                .size(48.dp)
+                .testTag("open_settings_button"),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = appCardBorder(),
+            onClick = onOpenSettings
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Person,
-                contentDescription = strings.settings,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.padding(10.dp).size(20.dp)
-            )
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = strings.settings,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
         }
     }
 }
@@ -167,112 +236,179 @@ private fun SearchBarRow(onOpenSearch: () -> Unit, onOpenDiscover: () -> Unit) {
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(
+        AppCard(
             modifier = Modifier
                 .weight(1f)
-                .clickable(onClick = onOpenSearch),
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 1.dp
+                .heightIn(min = 50.dp)
+                .testTag("home_search_bar"),
+            shape = RoundedCornerShape(15.dp),
+            onClick = onOpenSearch
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     Icons.Rounded.Search,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = strings.searchHint,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
         Spacer(Modifier.width(10.dp))
         Surface(
-            modifier = Modifier.clickable(onClick = onOpenDiscover),
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.primary
-        ) {
-            Icon(
-                Icons.Rounded.Tune,
-                contentDescription = strings.filter,
-                tint = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.padding(10.dp).size(20.dp)
-            )
-        }
-    }
-}
-
-/* -------------------- hero banner (matches approved design) -------------------- */
-
-@Composable
-private fun HeroBanner(onCta: () -> Unit) {
-    val strings = LocalAppStrings.current
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(
-                Brush.linearGradient(listOf(BrandNavy, BrandNavyDeep))
-            )
-    ) {
-        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(18.dp)
+                .size(50.dp)
+                .testTag("home_filter_button"),
+            shape = RoundedCornerShape(15.dp),
+            color = MaterialTheme.colorScheme.primary,
+            onClick = onOpenDiscover
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = strings.heroTitle,
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = strings.heroBody,
-                        color = Color(0xFFB9C8E8),
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                GitDiveLogo(Modifier.size(56.dp))
-            }
-            Spacer(Modifier.height(14.dp))
-            Surface(
-                modifier = Modifier.clickable(onClick = onCta),
-                shape = RoundedCornerShape(12.dp),
-                color = Color.White
-            ) {
-                Text(
-                    text = strings.heroCta,
-                    color = BrandNavy,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    Icons.Rounded.Tune,
+                    contentDescription = strings.filter,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(21.dp)
                 )
             }
         }
     }
 }
 
-/* -------------------- categories (mirrors approved design grid) -------------------- */
+@Composable
+private fun HeroBanner(onCta: () -> Unit) {
+    val strings = LocalAppStrings.current
+    val isPreview = LocalInspectionMode.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(Brush.linearGradient(listOf(BrandNavy, BrandNavyDeep)))
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    listOf(BrandCyan.copy(alpha = 0.35f), Color.White.copy(alpha = 0.08f))
+                ),
+                shape = RoundedCornerShape(24.dp)
+            )
+    ) {
+        AsyncImage(
+            model = R.drawable.img_hero_banner_1798416504811,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            placeholder = if (isPreview) painterResource(R.drawable.img_hero_banner_1798416504811) else null,
+            error = if (isPreview) painterResource(R.drawable.img_hero_banner_1798416504811) else null,
+            modifier = Modifier.matchParentSize()
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            BrandNavyDeep.copy(alpha = 0.88f),
+                            BrandNavy.copy(alpha = 0.62f),
+                            BrandNavyDeep.copy(alpha = 0.45f)
+                        )
+                    )
+                )
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 22.dp)
+        ) {
+            Surface(
+                color = Color.White.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(20.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Verified,
+                        contentDescription = null,
+                        tint = BrandCyan,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = strings.sourceBoth,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = strings.heroTitle,
+                color = Color.White,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = strings.heroBody,
+                color = Color(0xFFD2DDF3),
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(16.dp))
+            Surface(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("hero_cta_button"),
+                shape = RoundedCornerShape(14.dp),
+                color = Color.White,
+                onClick = onCta
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = strings.heroCta,
+                        color = BrandNavy,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = BrandNavy,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun CategorySection(onOpenDiscover: (String?) -> Unit) {
     val strings = LocalAppStrings.current
     val slugs = HOME_CATEGORY_ORDER
-    SectionHeader(title = strings.categories, actionLabel = strings.seeAll) {
+    SectionHeader(
+        title = strings.categories,
+        leadingIcon = Icons.Rounded.Category,
+        actionLabel = strings.seeAll
+    ) {
         onOpenDiscover(null)
     }
     val rows = slugs.chunked(3)
@@ -292,7 +428,6 @@ private fun CategorySection(onOpenDiscover: (String?) -> Unit) {
                         modifier = Modifier.weight(1f)
                     ) { onOpenDiscover(slug) }
                 }
-                // pad the last row so tiles keep equal width
                 repeat(3 - row.size) {
                     Spacer(Modifier.weight(1f))
                 }
@@ -301,17 +436,19 @@ private fun CategorySection(onOpenDiscover: (String?) -> Unit) {
     }
 }
 
-/* -------------------- suggested for you -------------------- */
-
 @Composable
 private fun SuggestedSection(
     state: UiState<RepoCard?>,
-    container: AppContainer,
     onOpenRepo: (String, String) -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onDownload: (RepoCard) -> Unit
 ) {
     val strings = LocalAppStrings.current
-    SectionHeader(title = strings.suggested)
+    SectionHeader(
+        title = strings.suggested,
+        leadingIcon = Icons.Rounded.AutoAwesome,
+        iconTint = MaterialTheme.colorScheme.primary
+    )
 
     when (state) {
         is UiState.Loading -> LoadingBox()
@@ -319,11 +456,12 @@ private fun SuggestedSection(
         is UiState.Success -> {
             val card = state.data
             if (card != null) {
-                FeaturedCard(card = card, container = container, onOpen = {
-                    onOpenRepo(card.owner, card.repo)
-                })
+                FeaturedCard(
+                    card = card,
+                    onOpen = { onOpenRepo(card.owner, card.repo) },
+                    onDownload = { onDownload(card) }
+                )
             } else {
-                // Honest fallback: the curated catalog itself (no invented stats).
                 Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                     Text(
                         text = strings.catalogFallback,
@@ -338,7 +476,7 @@ private fun SuggestedSection(
                             repo = entry.repo,
                             onOpen = { onOpenRepo(entry.owner, entry.repo) }
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(8.dp))
                     }
                 }
             }
@@ -353,23 +491,19 @@ private fun CatalogRow(
     repo: String,
     onOpen: () -> Unit
 ) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpen),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp
+    AppCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        onClick = onOpen
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            GitDiveLogo(Modifier.size(36.dp))
-            Spacer(Modifier.width(10.dp))
+            GitDiveLogo(Modifier.size(38.dp))
+            Spacer(Modifier.width(12.dp))
             Column {
-                Text(display, style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold)
+                Text(display, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text(
                     text = "$owner/$repo",
                     style = MaterialTheme.typography.labelSmall,
@@ -383,116 +517,147 @@ private fun CatalogRow(
 @Composable
 private fun FeaturedCard(
     card: RepoCard,
-    container: AppContainer,
-    onOpen: () -> Unit
+    onOpen: () -> Unit,
+    onDownload: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    Surface(
+    AppCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .clickable(onClick = onOpen),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp
+            .padding(horizontal = 16.dp),
+        shape = RoundedCornerShape(22.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+        ),
+        onClick = onOpen
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Avatar(url = card.avatar, size = 56)
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Subtle accent top highlight bar
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(MaterialTheme.colorScheme.primary, BrandCyan)
+                        )
+                    )
+            )
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(url = card.avatar, size = 58)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = card.display,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            SourceBadge(source = card.source)
+                        }
                         Text(
-                            text = card.display,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
+                            text = card.fullName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+                if (card.description.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
                     Text(
-                        text = card.fullName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = card.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-            if (card.description.isNotBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = card.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StateBadge(state = card.contentState)
-                Spacer(Modifier.width(8.dp))
-                Icon(Icons.Rounded.Star, contentDescription = null,
-                    tint = Color(0xFFF59E0B), modifier = Modifier.size(14.dp))
-                Text(" ${Fmt.count(card.stars.toLong())}",
-                    style = MaterialTheme.typography.labelMedium)
-                card.release?.apk?.let { apk ->
-                    Spacer(Modifier.width(10.dp))
-                    Icon(Icons.Rounded.Download, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                    Text(" ${Fmt.count(apk.downloads.toLong())} ${strings.downloadsLabel}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-
-            // Real download action — enqueues the latest APK through the
-            // system DownloadManager (only shown when an APK was verified).
-            val apk = card.release?.apk
-            if (apk != null) {
-                Surface(
-                    modifier = Modifier.clickable {
-                        scope.launch {
-                            container.downloads.start(
-                                owner = card.owner,
-                                repo = card.repo,
-                                assetName = apk.name,
-                                size = apk.size,
-                                contentType = "application/vnd.android.package-archive",
-                                url = apk.url
-                            )
-                            Toast.makeText(context, strings.downloadStarted, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primary
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = strings.actionDownloadLatest,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
+                    StateBadge(state = card.contentState)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = AmberStar,
+                            modifier = Modifier.size(14.dp)
                         )
+                        Text(
+                            " ${Fmt.count(card.stars.toLong())}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    card.release?.apk?.let { apk ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                " ${Fmt.count(apk.downloads.toLong())} ${strings.downloadsLabel}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                val apk = card.release?.apk
+                if (apk != null) {
+                    Spacer(Modifier.height(14.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    Spacer(Modifier.height(12.dp))
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("featured_download_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        onClick = onDownload
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = strings.actionDownloadLatest,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
         }
     }
 }
-
-/* -------------------- trending -------------------- */
 
 @Composable
 private fun TrendingSection(
@@ -501,24 +666,27 @@ private fun TrendingSection(
     onRetry: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    SectionHeader(title = strings.trendingWeek)
+    SectionHeader(
+        title = strings.trendingWeek,
+        leadingIcon = Icons.Rounded.LocalFireDepartment,
+        iconTint = Color(0xFFEA580C)
+    )
 
     when (state) {
         is UiState.Loading -> LoadingBox()
         is UiState.Error -> ErrorBox(error = state.error, onRetry = onRetry)
         is UiState.Success -> {
             if (state.data.isEmpty()) {
-                // Honest empty (e.g. rate-limited sub-query) — no fake items.
-                ErrorBox(error = com.gitdive.app.data.model.AppException.Generic(), onRetry = onRetry)
+                ErrorBox(error = AppException.Generic(), onRetry = onRetry)
             } else {
                 LazyRow(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(state.data, key = { it.id }) { card ->
+                    itemsIndexed(state.data, key = { _, card -> card.id }) { index, card ->
                         TrendingCard(
                             card = card,
-                            rank = state.data.indexOf(card) + 1
+                            rank = index + 1
                         ) { onOpenRepo(card.owner, card.repo) }
                     }
                 }
@@ -527,17 +695,22 @@ private fun TrendingSection(
     }
 }
 
-/* -------------------- security banner (matches approved design) -------------------- */
-
 @Composable
 private fun SecurityBanner() {
     val strings = LocalAppStrings.current
+    val dark = LocalIsDarkTheme.current
+    val isPreview = LocalInspectionMode.current
+    val accentBg = if (dark) GreenDarkBg.copy(alpha = 0.72f) else GreenSoft.copy(alpha = 0.55f)
+    val accentBorder = if (dark) GreenDarkFg.copy(alpha = 0.25f) else GreenVibrant.copy(alpha = 0.28f)
+    val titleColor = if (dark) GreenDarkFg else Color(0xFF14532D)
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant
+        shape = RoundedCornerShape(20.dp),
+        color = accentBg,
+        border = androidx.compose.foundation.BorderStroke(1.dp, accentBorder)
     ) {
         Row(
             modifier = Modifier.padding(14.dp),
@@ -545,25 +718,30 @@ private fun SecurityBanner() {
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(BrandNavy)
+                    .border(1.dp, accentBorder, RoundedCornerShape(16.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    Icons.Rounded.Security,
+                AsyncImage(
+                    model = R.drawable.img_security_shield_1798416505562,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(20.dp)
+                    contentScale = ContentScale.Crop,
+                    placeholder = if (isPreview) painterResource(R.drawable.img_security_shield_1798416505562) else null,
+                    error = if (isPreview) painterResource(R.drawable.img_security_shield_1798416505562) else null,
+                    modifier = Modifier.size(56.dp)
                 )
             }
-            Spacer(Modifier.width(12.dp))
-            Column {
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = strings.securityTitle,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = titleColor
                 )
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = strings.securityBody,
                     style = MaterialTheme.typography.bodySmall,
