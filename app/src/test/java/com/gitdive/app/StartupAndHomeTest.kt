@@ -67,7 +67,11 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+// A plain Application for the class: GitDiveApplication starts application-scoped coroutines on
+// Dispatchers.IO, and those outlive the Robolectric environment of a single test, so their late
+// failures were being collected and reported in whichever test created the next TestScope.
+// The one test that needs the real container opts back in with a method-level @Config.
+@Config(application = android.app.Application::class, sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
 class StartupAndHomeTest {
 
     @get:Rule
@@ -368,6 +372,7 @@ class StartupAndHomeTest {
     }
 
     @Test
+    @Config(application = GitDiveApplication::class)
     fun application_initializesCleanlyWithoutBlocking() {
         val app = ApplicationProvider.getApplicationContext<GitDiveApplication>()
         assertNotNull(app.container)
