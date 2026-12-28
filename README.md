@@ -1,9 +1,6 @@
 # GitDive
 
-**An open-source store for open-source Android apps.**
-
-Search GitHub Releases and F-Droid from one native app, check every APK before it touches your phone,
-and give a repository with zero stars the same chance as a famous one.
+**GitDive is a free, open-source Android app store for FOSS apps and a native F-Droid client, for anyone who installs APKs from GitHub or F-Droid.** It is also a GitHub Releases browser, so you can search both sources from one native app, check every APK before it touches your phone, and give a repository with zero stars the same chance as a famous one.
 
 [![Latest release](https://img.shields.io/github/v/release/malek-hassan-ashour/GitDive?style=for-the-badge&label=latest%20release&color=2ea043&logo=github&logoColor=white)](https://github.com/malek-hassan-ashour/GitDive/releases/latest)
 [![Release date](https://img.shields.io/github/release-date/malek-hassan-ashour/GitDive?style=for-the-badge&label=released&color=0b7285)](https://github.com/malek-hassan-ashour/GitDive/releases)
@@ -19,7 +16,7 @@ Every badge above is live. The release badge and the download counter update on 
 
 ---
 
-## Why GitDive
+## Why GitDive: GitHub Releases and F-Droid in one app
 
 F-Droid only shows what F-Droid builds, and GitHub only shows what people already starred. GitDive reads both and ranks by what is real: release dates, update activity and freshness, not just stars. New apps and small repositories stay visible.
 
@@ -52,7 +49,7 @@ F-Droid only shows what F-Droid builds, and GitHub only shows what people alread
 | Permissions | `INTERNET`, `REQUEST_INSTALL_PACKAGES`, `POST_NOTIFICATIONS`, `WAKE_LOCK`, `RECEIVE_BOOT_COMPLETED`, foreground data-sync service |
 | Network | HTTPS to `api.github.com`, `f-droid.org`, F-Droid mirrors and GitHub release hosts; the UI falls back to cached results when the network is gone |
 
-## Install
+## Install an APK from GitHub safely
 
 1. Open the [latest release](https://github.com/malek-hassan-ashour/GitDive/releases/latest) and download the `.apk` asset.
 2. Allow your browser or file manager to install unknown apps when Android asks.
@@ -60,7 +57,30 @@ F-Droid only shows what F-Droid builds, and GitHub only shows what people alread
 
 GitDive asks for `REQUEST_INSTALL_PACKAGES` so it can hand a verified APK to the system package installer. It never installs anything silently: every install is a tap you make, confirmed by Android.
 
-## Build from source
+## FAQ
+
+**What is GitDive?**
+A free, open-source Android app for finding and installing open-source Android apps. It searches GitHub Releases and F-Droid in one place, so an app that ships its APKs through GitHub Releases is as findable as one that lives on F-Droid.
+
+**How is GitDive different from F-Droid?**
+F-Droid shows the apps F-Droid builds and signs itself. GitDive shows F-Droid's catalogue next to repositories that publish their own APKs on GitHub Releases, and merges the two into one result list with a source badge on every card. It is a client, not a store: GitDive does not build, sign or host apps.
+
+**Does GitDive install apps?**
+Yes. It downloads the APK, verifies it, then hands it to Android's package installer. SHA-256 is compared against the published digest when one exists, and the APK's package ID and signing certificate are read through `PackageManager` before the install button appears. Android still asks you to confirm, and nothing installs silently.
+
+**Is GitDive free?**
+Yes. No account, no ads, no in-app purchases, no paid tier. The source is under the GPL-3.0.
+
+**Does GitDive track me?**
+No. There is no analytics SDK, no telemetry and no account system. Favorites, collections, follows, search history and download records stay on the device in Room, settings in DataStore. The only network traffic is HTTPS to `api.github.com`, `f-droid.org`, F-Droid mirrors and GitHub release hosts, and the optional GitHub token in Settings is only ever sent to `api.github.com`.
+
+**Where do the APKs come from?**
+From the projects themselves. GitHub apps come from the release assets the repository publishes, and F-Droid apps from `f-droid.org/repo` and its mirrors. GitDive hosts no APKs of its own, and every download URL and redirect hop is checked against that host list over HTTPS.
+
+**Do I need a GitHub account or a token?**
+No. Anonymous requests are enough; the optional token in Settings raises GitHub's API rate limit.
+
+## Build GitDive from source
 
 You need JDK 17 and the Android SDK with platform 35.
 
@@ -123,7 +143,7 @@ app/src/main/java/com/gitdive/app/
 app/src/test/java/com/gitdive/app/   repository, verifier, database and Compose screen tests
 ```
 
-## Privacy and security
+## Privacy and security: no tracking, verified APKs
 
 - All library state stays on the device. There is no account system and no telemetry.
 - Downloads are HTTPS only. Every redirect hop is checked against an allowlist of GitHub release hosts, `f-droid.org` and its mirrors, and a request that leaves it is refused.
@@ -148,7 +168,7 @@ Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) fi
 
 Security issues: follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
 
-## Data sources
+## Data sources: GitHub API and F-Droid
 
 - [GitHub REST API](https://docs.github.com/rest)
 - [F-Droid](https://f-droid.org) index v2 and package APIs
@@ -163,3 +183,4 @@ GitDive is released under the [GNU General Public License v3.0](LICENSE). Third-
 If GitDive is useful to you, a star helps other people find it. Fork it if you want to change something: the build steps above are everything you need, and pull requests are welcome. And if you know someone who installs apps from GitHub or F-Droid, send it their way. That is how a small open-source project gets found.
 
 Built by Malek Hassan Ashour · Kotlin and Jetpack Compose
+
