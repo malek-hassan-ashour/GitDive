@@ -18,101 +18,119 @@ data class CategoryDef(
 
 val CATEGORIES: List<CategoryDef> = listOf(
     CategoryDef(
+        slug = "all",
+        ar = "جميع التطبيقات",
+        en = "All Apps",
+        appsQueries = listOf(
+            "topic:android OR topic:android-app OR topic:apk OR topic:flutter OR topic:react-native OR topic:desktop-app"
+        ),
+        projectsQueries = listOf("app OR software OR tool")
+    ),
+    CategoryDef(
         slug = "android",
         ar = "تطبيقات أندرويد",
         en = "Android Apps",
-        appsQueries = listOf("topic:android-app stars:>80", "topic:android topic:apk stars:>50"),
-        projectsQueries = listOf("topic:android stars:>2000")
+        appsQueries = listOf("topic:android-app", "topic:android topic:apk", "topic:android"),
+        projectsQueries = listOf("topic:android")
+    ),
+    CategoryDef(
+        slug = "crossplatform",
+        ar = "متعدد المنصات",
+        en = "Cross-platform",
+        appsQueries = listOf("topic:flutter", "topic:react-native", "topic:kotlin-multiplatform"),
+        projectsQueries = listOf("topic:flutter OR topic:react-native OR topic:kmp")
+    ),
+    CategoryDef(
+        slug = "desktop",
+        ar = "سطح المكتب",
+        en = "Desktop Apps",
+        appsQueries = listOf("topic:desktop-app", "topic:electron OR topic:tauri"),
+        projectsQueries = listOf("topic:desktop-app OR topic:electron OR topic:tauri")
     ),
     CategoryDef(
         slug = "media",
         ar = "الوسائط والموسيقى",
         en = "Media & Music",
         appsQueries = listOf(
-            "topic:android topic:music stars:>150",
-            "topic:android topic:video-player stars:>80",
-            "topic:android topic:podcast stars:>100"
+            "topic:music-player OR topic:video-player OR topic:podcast",
+            "topic:media android OR flutter"
         ),
-        projectsQueries = listOf("topic:music-player stars:>300", "topic:media-player stars:>300")
+        projectsQueries = listOf("topic:music-player OR topic:media-player")
     ),
     CategoryDef(
         slug = "privacy",
         ar = "الخصوصية والأمان",
         en = "Privacy & Security",
         appsQueries = listOf(
-            "topic:android topic:privacy stars:>100",
-            "topic:android topic:2fa stars:>50",
-            "topic:android topic:password-manager stars:>50"
+            "topic:privacy OR topic:2fa OR topic:password-manager",
+            "topic:security topic:android"
         ),
-        projectsQueries = listOf("topic:privacy stars:>400", "topic:security topic:android stars:>200")
+        projectsQueries = listOf("topic:privacy OR topic:security")
     ),
     CategoryDef(
         slug = "communication",
         ar = "التواصل",
         en = "Communication",
         appsQueries = listOf(
-            "topic:android topic:messenger stars:>100",
-            "topic:android topic:mastodon stars:>50",
-            "topic:android topic:reddit-client stars:>30"
+            "topic:messenger OR topic:chat-app OR topic:mastodon",
+            "topic:reddit-client OR topic:federation"
         ),
-        projectsQueries = listOf("topic:messenger stars:>300", "topic:federation stars:>200")
+        projectsQueries = listOf("topic:messenger OR topic:federation")
     ),
     CategoryDef(
         slug = "productivity",
         ar = "الإنتاجية",
         en = "Productivity",
         appsQueries = listOf(
-            "topic:android topic:notes stars:>150",
-            "topic:android topic:rss stars:>100",
-            "topic:android topic:keyboard stars:>100"
+            "topic:notes-app OR topic:todo-app OR topic:rss",
+            "topic:keyboard OR topic:productivity"
         ),
-        projectsQueries = listOf("topic:notes-app stars:>200", "topic:rss stars:>300")
+        projectsQueries = listOf("topic:notes-app OR topic:rss OR topic:productivity")
     ),
     CategoryDef(
         slug = "development",
         ar = "التطوير وأدواته",
         en = "Developer Tools",
         appsQueries = listOf(
-            "topic:android topic:terminal stars:>100",
-            "topic:android topic:developer-tools stars:>50"
+            "topic:terminal OR topic:developer-tools",
+            "topic:ide OR topic:code-editor"
         ),
-        projectsQueries = listOf("topic:developer-tools stars:>400", "topic:ide stars:>300")
+        projectsQueries = listOf("topic:developer-tools OR topic:ide")
     ),
     CategoryDef(
         slug = "utilities",
         ar = "الأدوات",
         en = "Utilities",
         appsQueries = listOf(
-            "topic:android topic:file-manager stars:>100",
-            "topic:android topic:launcher stars:>200",
-            "topic:android topic:app-store stars:>30"
+            "topic:file-manager OR topic:launcher OR topic:app-store",
+            "topic:utilities"
         ),
-        projectsQueries = listOf("topic:file-manager stars:>300", "topic:cli stars:>1000")
+        projectsQueries = listOf("topic:file-manager OR topic:cli OR topic:utilities")
     ),
     CategoryDef(
         slug = "web",
         ar = "مشاريع الويب",
         en = "Web Projects",
-        appsQueries = emptyList(),
-        projectsQueries = listOf("topic:web stars:>1000", "topic:webapp stars:>500")
+        appsQueries = listOf("topic:pwa OR topic:webapp"),
+        projectsQueries = listOf("topic:web OR topic:webapp")
     ),
     CategoryDef(
         slug = "games",
         ar = "الألعاب",
         en = "Games",
-        appsQueries = listOf("topic:android topic:game stars:>100"),
-        projectsQueries = listOf("topic:game topic:open-source stars:>300")
+        appsQueries = listOf("topic:game OR topic:mobile-game"),
+        projectsQueries = listOf("topic:game topic:open-source")
     ),
     CategoryDef(
         slug = "libraries",
         ar = "المكتبات والأطر",
         en = "Libraries & Frameworks",
         appsQueries = emptyList(),
-        projectsQueries = listOf("topic:android-library stars:>1000", "topic:kotlin-library stars:>1500")
+        projectsQueries = listOf("topic:android-library OR topic:kotlin-library OR topic:library")
     )
 )
 
 /** Editorial order for the home category strip (mirrors the approved design). */
-val HOME_CATEGORY_ORDER: List<String> = listOf("android", "web", "media", "libraries", "games")
+val HOME_CATEGORY_ORDER: List<String> = listOf("all", "android", "crossplatform", "desktop", "media", "games")
 
 fun findCategory(slug: String): CategoryDef? = CATEGORIES.firstOrNull { it.slug == slug }

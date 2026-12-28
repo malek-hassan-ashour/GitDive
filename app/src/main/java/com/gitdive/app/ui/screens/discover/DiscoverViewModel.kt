@@ -5,33 +5,84 @@ import androidx.lifecycle.viewModelScope
 import com.gitdive.app.data.AppRepository
 import com.gitdive.app.data.CategoryType
 import com.gitdive.app.data.model.AppException
+import com.gitdive.app.data.model.DiscoverWindow
 import com.gitdive.app.data.model.RepoCard
 import com.gitdive.app.ui.components.UiState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
+data class DiscoverFeedState(
+    val items: List<RepoCard>,
+    val rateLimited: Boolean = false,
+    val queryUsed: String = "",
+    val isFreshMode: Boolean = false
+)
+
 class DiscoverViewModel(private val repository: AppRepository) : ViewModel() {
 
-    val items = MutableStateFlow<UiState<List<RepoCard>>>(UiState.Loading)
+    val feedState = MutableStateFlow<UiState<DiscoverFeedState>>(UiState.Loading)
 
-    private var currentSlug: String = "android"
-    private var currentType: CategoryType = CategoryType.APPS
+    private var currentSlug: String? = "all"
+    private var currentType: CategoryType = CategoryType.ALL
+    private var currentWindow: DiscoverWindow? = DiscoverWindow.JUST_NOW
 
-    // Initial load is driven by the screen's LaunchedEffect to avoid a
-    // duplicated first fetch; retry() covers manual refresh.
-
-    fun load(slug: String, type: CategoryType) {
+    fun load(
+        slug: String?,
+        type: CategoryType,
+        window: DiscoverWindow?,
+        forceRefresh: Boolean = false
+    ) {
         currentSlug = slug
         currentType = type
+        currentWindow = window
         viewModelScope.launch {
-            items.value = UiState.Loading
-            items.value = try {
-                UiState.Success(repository.getCategoryItems(slug, type))
+            feedState.value = UiState.Loading
+            feedState.value = try {
+                if (window != null) {
+                    val fresh = repository.getFreshDiscover(
+                        window = window,
+                        categorySlug = slug,
+                        type = type,
+                        forceRefresh = forceRefresh
+                    )
+                    UiState.Success(
+                        DiscoverFeedState(
+                            items = fresh.items,
+                            rateLimited = fresh.rateLimited,
+                            queryUsed = fresh.queryUsed,
+                            isFreshMode = true
+                        )
+                    )
+                } else {
+                    val list = repository.getCategoryItems(
+                        slug = slug ?: "all",
+                        type = type,
+                        forceRefresh = forceRefresh
+                    )
+                    UiState.Success(
+                        DiscoverFeedState(
+                            items = list,
+                            rateLimited = false,
+                            isFreshMode = false
+                        )
+                    )
+                }
             } catch (e: Exception) {
-                UiState.Error((e as? AppException) ?: AppException.Generic())
+                val mapped = (e as? AppException) ?: AppException.Generic()
+                if (mapped is AppException.RateLimit) {
+                    UiState.Success(
+                        DiscoverFeedState(
+                            items = emptyList(),
+                            rateLimited = true,
+                            isFreshMode = window != null
+                        )
+                    )
+                } else {
+                    UiState.Error(mapped)
+                }
             }
         }
     }
 
-    fun retry() = load(currentSlug, currentType)
+    fun retry() = load(currentSlug, currentType, currentWindow, forceRefresh = true)
 }

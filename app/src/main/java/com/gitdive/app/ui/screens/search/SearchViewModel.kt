@@ -3,7 +3,7 @@ package com.gitdive.app.ui.screens.search
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.gitdive.app.data.AppRepository
-import com.gitdive.app.data.local.SettingsStore
+import com.gitdive.app.data.LibraryRepository
 import com.gitdive.app.data.model.AppException
 import com.gitdive.app.data.model.RepoCard
 import com.gitdive.app.ui.components.UiState
@@ -15,12 +15,13 @@ import kotlinx.coroutines.launch
 @OptIn(FlowPreview::class)
 class SearchViewModel(
     private val repository: AppRepository,
-    private val settings: SettingsStore
+    private val library: LibraryRepository
 ) : ViewModel() {
 
     val results = MutableStateFlow<UiState<List<RepoCard>>?>(null)
     val query = MutableStateFlow("")
     val scopeAppsOnly = MutableStateFlow(false)
+    val sortNewest = MutableStateFlow(true)
     val total = MutableStateFlow(0)
     val loadingMore = MutableStateFlow(false)
     val canLoadMore = MutableStateFlow(false)
@@ -31,7 +32,7 @@ class SearchViewModel(
 
     init {
         viewModelScope.launch {
-            settings.settings.collect { recentSearches.value = it.recentSearches }
+            library.recentSearches.collect { recentSearches.value = it }
         }
         viewModelScope.launch {
             query.debounce(500).collect { q ->
@@ -55,6 +56,12 @@ class SearchViewModel(
         if (q.trim().length >= 2) search(q, fresh = true)
     }
 
+    fun setSortNewest(newest: Boolean) {
+        sortNewest.value = newest
+        val q = query.value
+        if (q.trim().length >= 2) search(q, fresh = true)
+    }
+
     fun search(q: String, fresh: Boolean) {
         viewModelScope.launch {
             if (fresh) {
@@ -67,7 +74,8 @@ class SearchViewModel(
                 val (count, items) = repository.search(
                     query = q.trim(),
                     scopeAppsOnly = scopeAppsOnly.value,
-                    page = page
+                    page = page,
+                    sort = if (sortNewest.value) "updated" else null
                 )
                 total.value = count
                 val merged = if (fresh) {
@@ -77,7 +85,7 @@ class SearchViewModel(
                 }
                 results.value = UiState.Success(merged.distinctBy { it.id })
                 canLoadMore.value = items.isNotEmpty()
-                if (fresh && count > 0) settings.addRecentSearch(q.trim())
+                if (fresh && items.isNotEmpty()) library.addSearchQuery(q.trim())
             } catch (e: Exception) {
                 results.value = UiState.Error((e as? AppException) ?: AppException.Generic())
                 canLoadMore.value = false
@@ -95,6 +103,6 @@ class SearchViewModel(
     }
 
     fun clearRecent() {
-        viewModelScope.launch { settings.clearRecentSearches() }
+        viewModelScope.launch { library.clearSearchHistory() }
     }
 }

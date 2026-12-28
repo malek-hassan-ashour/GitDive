@@ -1,31 +1,63 @@
 package com.gitdive.app.ui.screens.settings
 
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Copyright
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VpnKey
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,20 +65,56 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gitdive.app.AppContainer
+import com.gitdive.app.BuildConfig
+import com.gitdive.app.data.local.AccentPalette
 import com.gitdive.app.data.local.AppLanguage
+import com.gitdive.app.data.local.AppSettings
+import com.gitdive.app.data.local.StorageLocation
 import com.gitdive.app.data.local.ThemeMode
+import com.gitdive.app.ui.AppStrings
 import com.gitdive.app.ui.LocalAppStrings
+import com.gitdive.app.ui.components.AppCard
 import com.gitdive.app.ui.components.BackButton
-import com.gitdive.app.ui.components.SectionHeader
+import com.gitdive.app.ui.components.GitDiveLogo
+import com.gitdive.app.ui.components.appCardBorder
 import com.gitdive.app.ui.components.vmFactory
+import com.gitdive.app.ui.theme.Green
+import com.gitdive.app.ui.theme.GreenDarkBg
+import com.gitdive.app.ui.theme.GreenDarkFg
+import com.gitdive.app.ui.theme.GreenSoft
+import com.gitdive.app.ui.theme.JetBrainsMonoFontFamily
+import com.gitdive.app.ui.theme.LocalIsDarkTheme
+import com.gitdive.app.ui.theme.accentSwatchColor
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+enum class SettingsPage {
+    HUB,
+    APPEARANCE,
+    LANGUAGE,
+    NETWORK,
+    DOWNLOADS,
+    DATA,
+    ABOUT
+}
 
 @Composable
 fun SettingsScreen(
@@ -59,9 +127,52 @@ fun SettingsScreen(
     val cacheCount by vm.cacheCount.collectAsState()
     val savedTick by vm.savedTick.collectAsState()
     val strings = LocalAppStrings.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     var tokenInvalid by remember { mutableStateOf(false) }
     var cacheCleared by remember { mutableStateOf(false) }
+    var historyCleared by remember { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val json = vm.exportLibraryJson()
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                Toast.makeText(context, strings.exportDone, Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, strings.errorGeneric, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val text = context.contentResolver.openInputStream(uri)?.use { input ->
+                    input.bufferedReader(Charsets.UTF_8).readText()
+                } ?: error("Empty file")
+                vm.importLibraryJson(text)
+            }.onSuccess { result ->
+                Toast.makeText(
+                    context,
+                    strings.importDone.format(result.favoritesImported, result.collectionsImported),
+                    Toast.LENGTH_LONG
+                ).show()
+            }.onFailure {
+                Toast.makeText(context, strings.importFailed, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     LaunchedEffect(savedTick) {
         if (savedTick) {
@@ -75,205 +186,518 @@ fun SettingsScreen(
             cacheCleared = false
         }
     }
+    LaunchedEffect(historyCleared) {
+        if (historyCleared) {
+            delay(1500)
+            historyCleared = false
+        }
+    }
+
+    SettingsScreenContent(
+        settings = settings ?: AppSettings(),
+        tokenField = tokenField,
+        tokenInvalid = tokenInvalid,
+        savedTick = savedTick,
+        cacheCount = cacheCount,
+        apiCalls = container.repository.callsThisHour(),
+        cacheCleared = cacheCleared,
+        historyCleared = historyCleared,
+        onBack = onBack,
+        onThemeChange = { vm.setTheme(it) },
+        onAccentChange = { vm.setAccentPalette(it) },
+        onFontScaleChange = { vm.setFontScalePercent(it) },
+        onLanguageChange = { vm.setLanguage(it) },
+        onTokenChange = {
+            tokenInvalid = false
+            vm.tokenField.value = it
+        },
+        onSaveToken = {
+            tokenInvalid = !vm.saveToken(tokenField)
+        },
+        onClearCache = {
+            vm.clearCache()
+            cacheCleared = true
+        },
+        onWifiOnlyChange = { vm.setWifiOnly(it) },
+        onVerifyChecksumsChange = { vm.setVerifyChecksums(it) },
+        onStorageChange = { vm.setStorageLocation(it) },
+        onClearHistory = { vm.clearHistory { historyCleared = true } },
+        onExportLibrary = { exportLauncher.launch("gitdive-library.json") },
+        onImportLibrary = { importLauncher.launch(arrayOf("application/json", "text/plain")) }
+    )
+}
+
+@Composable
+fun SettingsScreenContent(
+    settings: AppSettings,
+    tokenField: String,
+    tokenInvalid: Boolean,
+    savedTick: Boolean,
+    cacheCount: Int,
+    apiCalls: Int,
+    cacheCleared: Boolean,
+    historyCleared: Boolean,
+    initialPage: SettingsPage = SettingsPage.HUB,
+    onBack: () -> Unit,
+    onThemeChange: (ThemeMode) -> Unit,
+    onAccentChange: (AccentPalette) -> Unit,
+    onFontScaleChange: (Int) -> Unit,
+    onLanguageChange: (AppLanguage) -> Unit,
+    onTokenChange: (String) -> Unit,
+    onSaveToken: () -> Unit,
+    onClearCache: () -> Unit,
+    onWifiOnlyChange: (Boolean) -> Unit,
+    onVerifyChecksumsChange: (Boolean) -> Unit,
+    onStorageChange: (StorageLocation) -> Unit,
+    onClearHistory: () -> Unit,
+    onExportLibrary: () -> Unit,
+    onImportLibrary: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    var currentPage by rememberSaveable { mutableStateOf(initialPage) }
+
+    BackHandler(enabled = currentPage != SettingsPage.HUB) {
+        currentPage = SettingsPage.HUB
+    }
+
+    val headerTitle = when (currentPage) {
+        SettingsPage.HUB -> strings.settings
+        SettingsPage.APPEARANCE -> strings.sectionAppearance
+        SettingsPage.LANGUAGE -> strings.sectionLanguage
+        SettingsPage.NETWORK -> strings.sectionNetwork
+        SettingsPage.DOWNLOADS -> strings.sectionDownloads
+        SettingsPage.DATA -> strings.sectionData
+        SettingsPage.ABOUT -> strings.about
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .testTag("settings_screen")
+    ) {
+        Surface(color = MaterialTheme.colorScheme.surface) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BackButton(
+                    onBack = {
+                        if (currentPage == SettingsPage.HUB) onBack()
+                        else currentPage = SettingsPage.HUB
+                    }
+                )
+                Text(
+                    text = headerTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
+
+        AnimatedContent(
+            targetState = currentPage,
+            transitionSpec = {
+                val forward = targetState != SettingsPage.HUB
+                val dir = if (forward) 1 else -1
+                val rtlFactor = if (isRtl) -1 else 1
+                (slideInHorizontally { width -> width / 4 * dir * rtlFactor } + fadeIn())
+                    .togetherWith(slideOutHorizontally { width -> -width / 4 * dir * rtlFactor } + fadeOut())
+            },
+            label = "settings_page_transition",
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                when (page) {
+                    SettingsPage.HUB -> SettingsHubPage(
+                        settings = settings,
+                        cacheCount = cacheCount,
+                        apiCalls = apiCalls,
+                        strings = strings,
+                        onOpenPage = { currentPage = it }
+                    )
+                    SettingsPage.APPEARANCE -> AppearancePage(
+                        settings = settings,
+                        strings = strings,
+                        onThemeChange = onThemeChange,
+                        onAccentChange = onAccentChange,
+                        onFontScaleChange = onFontScaleChange
+                    )
+                    SettingsPage.LANGUAGE -> LanguagePage(
+                        settings = settings,
+                        onLanguageChange = onLanguageChange
+                    )
+                    SettingsPage.NETWORK -> NetworkPage(
+                        tokenField = tokenField,
+                        tokenInvalid = tokenInvalid,
+                        savedTick = savedTick,
+                        cacheCount = cacheCount,
+                        apiCalls = apiCalls,
+                        cacheCleared = cacheCleared,
+                        strings = strings,
+                        onTokenChange = onTokenChange,
+                        onSaveToken = onSaveToken,
+                        onClearCache = onClearCache
+                    )
+                    SettingsPage.DOWNLOADS -> DownloadsSettingsPage(
+                        settings = settings,
+                        strings = strings,
+                        onWifiOnlyChange = onWifiOnlyChange,
+                        onVerifyChecksumsChange = onVerifyChecksumsChange,
+                        onStorageChange = onStorageChange
+                    )
+                    SettingsPage.DATA -> DataPage(
+                        historyCleared = historyCleared,
+                        strings = strings,
+                        onClearHistory = onClearHistory,
+                        onExportLibrary = onExportLibrary,
+                        onImportLibrary = onImportLibrary
+                    )
+                    SettingsPage.ABOUT -> AboutPage(strings = strings)
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+}
+
+/* -------------------- Hub -------------------- */
+
+@Composable
+private fun SettingsHubPage(
+    settings: AppSettings,
+    cacheCount: Int,
+    apiCalls: Int,
+    strings: AppStrings,
+    onOpenPage: (SettingsPage) -> Unit
+) {
+    val themeSummary = when (settings.theme) {
+        ThemeMode.SYSTEM -> strings.themeSystem
+        ThemeMode.LIGHT -> strings.themeLight
+        ThemeMode.DARK -> strings.themeDark
+    }
+    val accentSummary = when (settings.accentPalette) {
+        AccentPalette.OCEAN -> strings.accentOcean
+        AccentPalette.EMERALD -> strings.accentEmerald
+        AccentPalette.INDIGO -> strings.accentIndigo
+        AccentPalette.AMBER -> strings.accentAmber
+        AccentPalette.ROSE -> strings.accentRose
+    }
+    val langSummary = if (settings.language == AppLanguage.ARABIC) "العربية" else "English"
+    val downloadsSummary = buildList {
+        if (settings.wifiOnlyDownloads) add(strings.wifiOnlyTitle)
+        if (settings.verifyChecksums) add("SHA-256")
+        add(if (settings.storageLocation == StorageLocation.PUBLIC_DOWNLOADS) strings.storagePublic else strings.storagePrivate)
+    }.joinToString(" • ")
+
+    // Compact profile-style brand banner
+    AppCard(shape = RoundedCornerShape(20.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GitDiveLogo(Modifier.size(46.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "GitDive",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = strings.tagline,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+
+    Spacer(Modifier.height(2.dp))
+
+    SettingsCategoryRow(
+        icon = Icons.Rounded.Palette,
+        iconTint = Color(0xFF6366F1),
+        title = strings.sectionAppearance,
+        subtitle = "$themeSummary • $accentSummary • ${settings.fontScalePercent}%",
+        testTag = "settings_tab_appearance",
+        onClick = { onOpenPage(SettingsPage.APPEARANCE) }
+    )
+    SettingsCategoryRow(
+        icon = Icons.Rounded.Language,
+        iconTint = Color(0xFF0891B2),
+        title = strings.sectionLanguage,
+        subtitle = langSummary,
+        testTag = "settings_tab_language",
+        onClick = { onOpenPage(SettingsPage.LANGUAGE) }
+    )
+    SettingsCategoryRow(
+        icon = Icons.Rounded.Wifi,
+        iconTint = Color(0xFF2563EB),
+        title = strings.sectionNetwork,
+        subtitle = "${strings.cacheEntries}: $cacheCount • ${strings.apiCalls}: $apiCalls",
+        testTag = "settings_tab_network",
+        onClick = { onOpenPage(SettingsPage.NETWORK) }
+    )
+    SettingsCategoryRow(
+        icon = Icons.Rounded.Download,
+        iconTint = Color(0xFF16A34A),
+        title = strings.sectionDownloads,
+        subtitle = downloadsSummary,
+        testTag = "settings_tab_downloads",
+        onClick = { onOpenPage(SettingsPage.DOWNLOADS) }
+    )
+    SettingsCategoryRow(
+        icon = Icons.Rounded.Storage,
+        iconTint = Color(0xFFD97706),
+        title = strings.sectionData,
+        subtitle = "${strings.exportLibrary} • ${strings.importLibrary}",
+        testTag = "settings_tab_data",
+        onClick = { onOpenPage(SettingsPage.DATA) }
+    )
+    SettingsCategoryRow(
+        icon = Icons.Rounded.Info,
+        iconTint = Color(0xFF64748B),
+        title = strings.about,
+        subtitle = "${strings.version} ${BuildConfig.VERSION_NAME}",
+        testTag = "settings_tab_about",
+        onClick = { onOpenPage(SettingsPage.ABOUT) }
+    )
+}
+
+@Composable
+private fun SettingsCategoryRow(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    AppCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 68.dp)
+            .testTag(testTag),
+        shape = RoundedCornerShape(18.dp),
+        onClick = onClick
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BackButton(onBack = onBack)
-            Text(
-                text = strings.settings,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 8.dp)
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(iconTint.copy(alpha = 0.13f))
+                    .border(1.dp, iconTint.copy(alpha = 0.2f), RoundedCornerShape(13.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.size(22.dp)
             )
         }
+    }
+}
 
-        val current = settings
+/* -------------------- Dedicated Sub-pages -------------------- */
 
-        /* --- language --- */
-        SectionHeader(title = strings.language)
-        SettingCard {
+@Composable
+private fun AppearancePage(
+    settings: AppSettings,
+    strings: AppStrings,
+    onThemeChange: (ThemeMode) -> Unit,
+    onAccentChange: (AccentPalette) -> Unit,
+    onFontScaleChange: (Int) -> Unit
+) {
+    AppCard(shape = RoundedCornerShape(18.dp)) {
+        Column(modifier = Modifier.padding(vertical = 8.dp)) {
+            Text(
+                text = strings.theme,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+            ThemeOption(
+                title = strings.themeSystem,
+                icon = Icons.Rounded.Tune,
+                selected = settings.theme == ThemeMode.SYSTEM
+            ) { onThemeChange(ThemeMode.SYSTEM) }
+            ThemeOption(
+                title = strings.themeLight,
+                icon = Icons.Rounded.LightMode,
+                selected = settings.theme == ThemeMode.LIGHT
+            ) { onThemeChange(ThemeMode.LIGHT) }
+            ThemeOption(
+                title = strings.themeDark,
+                icon = Icons.Rounded.DarkMode,
+                selected = settings.theme == ThemeMode.DARK
+            ) { onThemeChange(ThemeMode.DARK) }
+        }
+    }
+
+    AppCard(shape = RoundedCornerShape(18.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = strings.accentPalette,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(10.dp))
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                LanguageOption(
-                    label = "العربية",
-                    selected = current?.language == AppLanguage.ARABIC,
-                    modifier = Modifier.weight(1f)
-                ) { vm.setLanguage(AppLanguage.ARABIC) }
-                LanguageOption(
-                    label = "English",
-                    selected = current?.language == AppLanguage.ENGLISH,
-                    modifier = Modifier.weight(1f)
-                ) { vm.setLanguage(AppLanguage.ENGLISH) }
-            }
-        }
-
-        /* --- theme --- */
-        SectionHeader(title = strings.theme)
-        SettingCard {
-            Column {
-                ThemeOption(
-                    title = strings.themeSystem,
-                    icon = Icons.Rounded.Tune,
-                    selected = current?.theme == ThemeMode.SYSTEM
-                ) { vm.setTheme(ThemeMode.SYSTEM) }
-                ThemeOption(
-                    title = strings.themeLight,
-                    icon = Icons.Rounded.LightMode,
-                    selected = current?.theme == ThemeMode.LIGHT
-                ) { vm.setTheme(ThemeMode.LIGHT) }
-                ThemeOption(
-                    title = strings.themeDark,
-                    icon = Icons.Rounded.DarkMode,
-                    selected = current?.theme == ThemeMode.DARK
-                ) { vm.setTheme(ThemeMode.DARK) }
-            }
-        }
-
-        /* --- token --- */
-        SectionHeader(title = strings.tokenTitle)
-        SettingCard {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text(
-                    text = strings.tokenBody,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = tokenField,
-                    onValueChange = {
-                        tokenInvalid = false
-                        vm.tokenField.value = it
-                    },
-                    placeholder = { Text(strings.tokenHint) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.VpnKey, contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    },
-                    isError = tokenInvalid,
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (tokenInvalid) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = strings.tokenInvalid,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                Surface(
-                    modifier = Modifier.clickable {
-                        val ok = vm.saveToken(vm.tokenField.value)
-                        tokenInvalid = !ok
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primary
-                ) {
-                    Text(
-                        text = if (savedTick) strings.actionSaved else strings.actionSave,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
-                    )
-                }
-            }
-        }
-
-        /* --- cache --- */
-        SectionHeader(title = strings.cacheTitle)
-        SettingCard {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${strings.apiCalls}: ${container.repository.callsThisHour()}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                if (cacheCleared) {
-                    Text(
-                        text = strings.cacheCleared,
-                        color = MaterialTheme.colorScheme.tertiary,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                } else {
-                    Surface(
-                        modifier = Modifier.clickable {
-                            vm.clearCache()
-                            cacheCleared = true
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant
+                AccentPalette.entries.forEach { palette ->
+                    val color = accentSwatchColor(palette)
+                    val selected = settings.accentPalette == palette
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable { onAccentChange(palette) }
+                            .testTag("accent_${palette.name.lowercase()}"),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(color)
+                                .then(
+                                    if (selected) Modifier.border(
+                                        3.dp,
+                                        MaterialTheme.colorScheme.onSurface,
+                                        CircleShape
+                                    ) else Modifier
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                Icons.Rounded.Delete,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.height(0.dp))
-                            Text(
-                                text = " ${strings.clearCache}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
 
-        /* --- about --- */
-        SectionHeader(title = strings.about)
-        SettingCard {
+    AppCard(shape = RoundedCornerShape(18.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.Top
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    Icons.Rounded.Info,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 2.dp).size(18.dp)
+                Text(
+                    text = strings.textScale,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
                 )
-                Spacer(Modifier.height(4.dp))
-                Column(modifier = Modifier.padding(start = 10.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
                     Text(
-                        text = strings.aboutBody,
+                        text = "${settings.fontScalePercent}%",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Slider(
+                value = settings.fontScalePercent.toFloat(),
+                onValueChange = { onFontScaleChange(it.roundToInt().coerceIn(90, 120)) },
+                valueRange = 90f..120f,
+                steps = 5,
+                modifier = Modifier.testTag("font_scale_slider")
+            )
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = strings.heroTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = strings.tagline,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "${strings.version} 1.0.0",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -282,56 +706,510 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingCard(content: @Composable () -> Unit) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp
-    ) {
-        content()
+private fun LanguagePage(
+    settings: AppSettings,
+    onLanguageChange: (AppLanguage) -> Unit
+) {
+    AppCard(shape = RoundedCornerShape(18.dp)) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LanguageOptionCard(
+                label = "العربية",
+                subtitle = "RTL",
+                selected = settings.language == AppLanguage.ARABIC,
+                testTag = "lang_arabic",
+                onClick = { onLanguageChange(AppLanguage.ARABIC) }
+            )
+            LanguageOptionCard(
+                label = "English",
+                subtitle = "LTR",
+                selected = settings.language == AppLanguage.ENGLISH,
+                testTag = "lang_english",
+                onClick = { onLanguageChange(AppLanguage.ENGLISH) }
+            )
+        }
     }
 }
 
 @Composable
-private fun LanguageOption(
+private fun LanguageOptionCard(
     label: String,
+    subtitle: String,
     selected: Boolean,
-    modifier: Modifier = Modifier,
+    testTag: String,
     onClick: () -> Unit
 ) {
     Surface(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary
-        else MaterialTheme.colorScheme.surfaceVariant
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .testTag(testTag),
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        else appCardBorder(alpha = 0.5f),
+        onClick = onClick
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 9.dp),
-            horizontalArrangement = Arrangement.Center,
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (selected) {
-                Icon(
-                    Icons.Rounded.Language,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(14.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(Modifier.height(0.dp))
-                Text("  ", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NetworkPage(
+    tokenField: String,
+    tokenInvalid: Boolean,
+    savedTick: Boolean,
+    cacheCount: Int,
+    apiCalls: Int,
+    cacheCleared: Boolean,
+    strings: AppStrings,
+    onTokenChange: (String) -> Unit,
+    onSaveToken: () -> Unit,
+    onClearCache: () -> Unit
+) {
+    AppCard(shape = RoundedCornerShape(18.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = label,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold
+                text = strings.tokenTitle,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
             )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = strings.tokenBody,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = tokenField,
+                onValueChange = onTokenChange,
+                placeholder = { Text(strings.tokenHint) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Rounded.VpnKey,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                },
+                isError = tokenInvalid,
+                singleLine = true,
+                shape = RoundedCornerShape(13.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("token_input")
+            )
+            if (tokenInvalid) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = strings.tokenInvalid,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("save_token_button"),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primary,
+                onClick = onSaveToken
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                ) {
+                    Text(
+                        text = if (savedTick) strings.actionSaved else strings.actionSave,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+
+    AppCard(shape = RoundedCornerShape(18.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${strings.cacheEntries}: $cacheCount",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "${strings.apiCalls}: $apiCalls",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (cacheCleared) {
+                Text(
+                    text = strings.cacheCleared,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(11.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    onClick = onClearCache,
+                    modifier = Modifier.heightIn(min = 44.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Rounded.Delete,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = strings.clearCache,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadsSettingsPage(
+    settings: AppSettings,
+    strings: AppStrings,
+    onWifiOnlyChange: (Boolean) -> Unit,
+    onVerifyChecksumsChange: (Boolean) -> Unit,
+    onStorageChange: (StorageLocation) -> Unit
+) {
+    AppCard(shape = RoundedCornerShape(18.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            ToggleRow(
+                title = strings.wifiOnlyTitle,
+                subtitle = strings.wifiOnlyBody,
+                checked = settings.wifiOnlyDownloads,
+                onCheckedChange = onWifiOnlyChange,
+                testTag = "wifi_only_switch"
+            )
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 10.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+            )
+            ToggleRow(
+                title = strings.verifyChecksumsTitle,
+                subtitle = strings.verifyChecksumsBody,
+                checked = settings.verifyChecksums,
+                onCheckedChange = onVerifyChecksumsChange,
+                testTag = "verify_checksums_switch"
+            )
+        }
+    }
+
+    AppCard(shape = RoundedCornerShape(18.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = strings.storageLocationTitle,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onStorageChange(StorageLocation.PUBLIC_DOWNLOADS) }
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(
+                    selected = settings.storageLocation == StorageLocation.PUBLIC_DOWNLOADS,
+                    onClick = { onStorageChange(StorageLocation.PUBLIC_DOWNLOADS) }
+                )
+                Text(strings.storagePublic, style = MaterialTheme.typography.bodyMedium)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onStorageChange(StorageLocation.APP_PRIVATE) }
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(
+                    selected = settings.storageLocation == StorageLocation.APP_PRIVATE,
+                    onClick = { onStorageChange(StorageLocation.APP_PRIVATE) }
+                )
+                Text(strings.storagePrivate, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DataPage(
+    historyCleared: Boolean,
+    strings: AppStrings,
+    onClearHistory: () -> Unit,
+    onExportLibrary: () -> Unit,
+    onImportLibrary: () -> Unit
+) {
+    AppCard(shape = RoundedCornerShape(18.dp)) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            DataActionRow(
+                icon = Icons.Rounded.History,
+                label = if (historyCleared) strings.historyCleared else strings.clearHistory,
+                onClick = onClearHistory,
+                testTag = "clear_history_button"
+            )
+            DataActionRow(
+                icon = Icons.Rounded.FileUpload,
+                label = strings.exportLibrary,
+                onClick = onExportLibrary,
+                testTag = "export_library_button"
+            )
+            DataActionRow(
+                icon = Icons.Rounded.FileDownload,
+                label = strings.importLibrary,
+                onClick = onImportLibrary,
+                testTag = "import_library_button"
+            )
+        }
+    }
+}
+
+@Composable
+private fun AboutPage(strings: AppStrings) {
+    val dark = LocalIsDarkTheme.current
+    AppCard(shape = RoundedCornerShape(20.dp)) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GitDiveLogo(Modifier.size(52.dp))
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Text(
+                        text = "GitDive",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "${strings.version} ${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = strings.aboutBody,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(14.dp))
+            val badgeBg = if (dark) GreenDarkBg else GreenSoft
+            val badgeFg = if (dark) GreenDarkFg else Green
+            Surface(
+                color = badgeBg,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, badgeFg.copy(alpha = 0.22f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shield,
+                        contentDescription = null,
+                        tint = badgeFg,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = strings.aboutPrivacy,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = badgeFg,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+
+    AppCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("about_copyright_card"),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Copyright,
+                    contentDescription = strings.aboutCopyrightLabel,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = strings.aboutCopyrightLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = strings.aboutCopyrightOwner,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+/* -------------------- Shared Controls -------------------- */
+
+@Composable
+private fun ToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
+        )
+    }
+}
+
+@Composable
+private fun DataActionRow(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .testTag(testTag),
+        shape = RoundedCornerShape(13.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+        border = appCardBorder(alpha = 0.5f),
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -339,7 +1217,7 @@ private fun LanguageOption(
 @Composable
 private fun ThemeOption(
     title: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     selected: Boolean,
     onClick: () -> Unit
 ) {
@@ -347,7 +1225,7 @@ private fun ThemeOption(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -355,11 +1233,12 @@ private fun ThemeOption(
             contentDescription = null,
             tint = if (selected) MaterialTheme.colorScheme.primary
             else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(20.dp)
         )
         Text(
             text = "  $title",
             style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) MaterialTheme.colorScheme.onSurface
             else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f)

@@ -3,7 +3,8 @@ package com.gitdive.app.ui.screens.repo
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.gitdive.app.data.AppRepository
-import com.gitdive.app.data.local.SettingsStore
+import com.gitdive.app.data.LibraryRepository
+import com.gitdive.app.data.local.db.CollectionWithFavorites
 import com.gitdive.app.data.model.AppException
 import com.gitdive.app.data.model.RepoDetail
 import com.gitdive.app.ui.components.UiState
@@ -12,21 +13,32 @@ import kotlinx.coroutines.launch
 
 class RepoDetailViewModel(
     private val repository: AppRepository,
-    private val settings: SettingsStore,
+    private val library: LibraryRepository,
     private val owner: String,
     private val repo: String
 ) : ViewModel() {
 
+    private val repoId = if (owner.equals("f-droid", ignoreCase = true)) "fdroid:$repo" else "$owner/$repo"
+
     val detail = MutableStateFlow<UiState<RepoDetail>>(UiState.Loading)
     val isFavorite = MutableStateFlow(false)
-    val snackbar = MutableStateFlow<String?>(null)
+    val isFollowing = MutableStateFlow(false)
+    val collections = MutableStateFlow<List<CollectionWithFavorites>>(emptyList())
+    val selectedCollectionIds = MutableStateFlow<Set<String>>(emptySet())
 
     init {
         load()
         viewModelScope.launch {
-            settings.favorites.collect { list ->
-                isFavorite.value = list.any { it.id == "$owner/$repo" }
-            }
+            library.observeIsFavorite(repoId).collect { isFavorite.value = it }
+        }
+        viewModelScope.launch {
+            library.observeIsFollowing(repoId).collect { isFollowing.value = it }
+        }
+        viewModelScope.launch {
+            library.collections.collect { collections.value = it }
+        }
+        viewModelScope.launch {
+            library.observeCollectionIdsForFavorite(repoId).collect { selectedCollectionIds.value = it.toSet() }
         }
     }
 
@@ -42,21 +54,30 @@ class RepoDetailViewModel(
     }
 
     fun toggleFavorite(onAdded: () -> Unit, onRemoved: () -> Unit) {
-        val current = detail.value
-        val card = (current as? UiState.Success)?.data?.card ?: return
+        val card = (detail.value as? UiState.Success)?.data?.card ?: return
         viewModelScope.launch {
-            val added = settings.toggleFavorite(
-                id = card.fullName,
-                owner = card.owner,
-                repo = card.repo,
-                display = card.display,
-                description = card.description,
-                avatar = card.avatar,
-                stars = card.stars,
-                language = card.language,
-                state = card.contentState
-            )
+            val added = library.toggleFavorite(card)
             if (added) onAdded() else onRemoved()
+        }
+    }
+
+    fun toggleFollow() {
+        val card = (detail.value as? UiState.Success)?.data?.card ?: return
+        viewModelScope.launch { library.toggleFollow(card) }
+    }
+
+    fun toggleCollectionMembership(collectionId: String, included: Boolean) {
+        val card = (detail.value as? UiState.Success)?.data?.card ?: return
+        viewModelScope.launch {
+            library.setFavoriteInCollection(collectionId, card, included)
+        }
+    }
+
+    fun createCollectionAndAdd(name: String) {
+        val card = (detail.value as? UiState.Success)?.data?.card ?: return
+        viewModelScope.launch {
+            val created = library.createCollection(name) ?: return@launch
+            library.setFavoriteInCollection(created.id, card, true)
         }
     }
 }
