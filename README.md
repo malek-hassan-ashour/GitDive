@@ -1,3 +1,9 @@
+<div align="center">
+
+<img src="docs/app-icon.png" width="128" height="128" alt="GitDive app icon" />
+
+</div>
+
 # GitDive
 
 **GitDive is a free, open-source Android app store for FOSS apps and a native F-Droid client, for anyone who installs APKs from GitHub or F-Droid.** It is also a GitHub Releases browser, so you can search both sources from one native app, check every APK before it touches your phone, and give a repository with zero stars the same chance as a famous one.
