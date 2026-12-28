@@ -62,11 +62,16 @@ import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.time.Instant
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+// A plain Application for the class: GitDiveApplication starts application-scoped coroutines on
+// Dispatchers.IO, and those outlive the Robolectric environment of a single test, so their late
+// failures were being collected and reported in whichever test created the next TestScope.
+// The one test that needs the real container opts back in with a method-level @Config.
+@Config(application = android.app.Application::class, sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
 class StartupAndHomeTest {
 
     @get:Rule
@@ -270,12 +275,14 @@ class StartupAndHomeTest {
 
     @Test
     fun trending_surfacesRateLimitAndRecoversOnRetry() = runBlocking {
-        val searchCalls = AtomicInteger(0)
+        // Fail every search until the test explicitly lets the API recover, so the
+        // first state is a rate-limit error no matter how many queries trending issues.
+        val failSearch = AtomicBoolean(true)
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
                 if (path.startsWith("/search/repositories")) {
-                    return if (searchCalls.incrementAndGet() == 1) {
+                    return if (failSearch.get()) {
                         MockResponse().setResponseCode(403).setBody("""{"message":"rate limit"}""")
                     } else {
                         MockResponse().setResponseCode(200).setBody(searchJson)
@@ -287,19 +294,33 @@ class StartupAndHomeTest {
         val repo = AppRepository(createGitHubApi(), createFDroidApi())
         val vm = HomeViewModel(repo)
 
-        withTimeout(5_000L) {
+        withTimeout(10_000L) {
             while (vm.trending.value is UiState.Loading) delay(25)
         }
-        val err = vm.trending.value as UiState.Error
-        assertTrue(err.error is AppException.RateLimit)
+        val failed = vm.trending.value
+        assertTrue(
+            "Expected UiState.Error(RateLimit) while search returns 403, got $failed",
+            failed is UiState.Error && failed.error is AppException.RateLimit
+        )
 
-        // Retry after API recovers
+        // Retry after API recovers. Wait for a genuinely new state: retryTrending() sets
+        // Loading inside a coroutine, so for a moment the value is still the old error.
+        failSearch.set(false)
         vm.retryTrending()
-        withTimeout(5_000L) {
-            while (vm.trending.value is UiState.Loading) delay(25)
+        withTimeout(10_000L) {
+            while (vm.trending.value.let { it is UiState.Loading || it === failed }) delay(25)
         }
-        val ok = vm.trending.value as UiState.Success
-        assertEquals(1, ok.data.size)
+        val recovered = vm.trending.value
+        assertTrue(
+            "Expected UiState.Success with one app after retry, got $recovered",
+            recovered is UiState.Success && recovered.data.size == 1
+        )
+
+        // Let the featured load finish too: a job still in flight when the test server
+        // shuts down throws into the next test as an uncaught exception.
+        withTimeout(10_000L) {
+            while (vm.featured.value is UiState.Loading) delay(25)
+        }
     }
 
     @Test
@@ -351,6 +372,7 @@ class StartupAndHomeTest {
     }
 
     @Test
+    @Config(application = GitDiveApplication::class)
     fun application_initializesCleanlyWithoutBlocking() {
         val app = ApplicationProvider.getApplicationContext<GitDiveApplication>()
         assertNotNull(app.container)
