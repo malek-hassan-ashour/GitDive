@@ -4,20 +4,32 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /* =====================================================================
-   Domain models — mirror of the approved GitDive spec (web version).
-   Honest states only: nothing is marked READY unless a real APK asset
-   was found in the repo's latest release.
+   Domain models — honest states & source labels only.
+   - READY is only set when a real APK asset exists (GitHub or F-Droid).
+   - RepoSource identifies whether an item comes from GitHub, F-Droid,
+     or both (when matched by GitHub source repository URL).
    ===================================================================== */
 
 enum class ContentKind { APP, PROJECT, UNKNOWN }
 enum class ContentState { READY, RELEASE, SOURCE, UNKNOWN }
+enum class RepoSource { GITHUB, FDROID, BOTH }
+
+enum class DiscoverWindow {
+    JUST_NOW,
+    LAST_HOUR,
+    TODAY,
+    THIS_WEEK,
+    NEW_RELEASES,
+    RECENTLY_UPDATED
+}
 
 data class ApkAsset(
     val id: Long,
     val name: String,
     val size: Long,
     val url: String,
-    val downloads: Int
+    val downloads: Int,
+    val sha256: String? = null
 )
 
 data class ReleaseLite(
@@ -29,6 +41,22 @@ data class ReleaseLite(
     val notes: String?,
     val apk: ApkAsset?,
     val assetsCount: Int
+)
+
+data class FDroidPackageInfo(
+    val packageName: String,
+    val name: String,
+    val summary: String,
+    val versionName: String,
+    val versionCode: Long,
+    val sizeBytes: Long,
+    val sha256: String?,
+    val downloadUrl: String,
+    val apkName: String,
+    val license: String?,
+    val sourceCodeUrl: String?,
+    val iconUrl: String?,
+    val lastUpdatedIso: String?
 )
 
 data class RepoCard(
@@ -55,7 +83,10 @@ data class RepoCard(
     val isFork: Boolean,
     val kind: ContentKind,
     val contentState: ContentState,
-    val release: ReleaseLite?
+    val release: ReleaseLite?,
+    val source: RepoSource = RepoSource.GITHUB,
+    val fdroidPackage: String? = null,
+    val fdroidInfo: FDroidPackageInfo? = null
 )
 
 data class ReleaseAsset(
@@ -64,7 +95,8 @@ data class ReleaseAsset(
     val size: Long,
     val contentType: String,
     val downloads: Int,
-    val url: String
+    val url: String,
+    val sha256: String? = null
 )
 
 data class ReleaseFull(
@@ -81,12 +113,20 @@ data class ReleaseFull(
 data class RepoDetail(
     val card: RepoCard,
     val releases: List<ReleaseFull>,
-    val readme: String?
+    val readme: String?,
+    val fdroidInfo: FDroidPackageInfo? = card.fdroidInfo
 )
 
 data class DiscoverData(
     val featured: RepoCard?,
     val trending: List<RepoCard>
+)
+
+data class FreshDiscoverResult(
+    val items: List<RepoCard>,
+    val queryUsed: String,
+    val rateLimited: Boolean = false,
+    val fdroidIncluded: Boolean = false
 )
 
 /** Error taxonomy shared by ViewModels. */
@@ -144,7 +184,8 @@ data class GhAsset(
     @SerialName("content_type") val contentType: String = "",
     @SerialName("download_count") val downloads: Int = 0,
     @SerialName("browser_download_url") val downloadUrl: String = "",
-    @SerialName("state") val state: String = ""
+    @SerialName("state") val state: String = "",
+    @SerialName("digest") val digest: String? = null
 )
 
 @Serializable
@@ -164,3 +205,31 @@ data class GhSearchResult(
     @SerialName("total_count") val totalCount: Int = 0,
     @SerialName("items") val items: List<GhRepo> = emptyList()
 )
+
+/* =====================================================================
+   F-Droid API DTOs (/api/v1/packages/{packageName})
+   ===================================================================== */
+
+@Serializable
+data class FDroidVersionEntry(
+    @SerialName("versionName") val versionName: String = "",
+    @SerialName("versionCode") val versionCode: Long = 0L
+)
+
+@Serializable
+data class FDroidPackageResponse(
+    @SerialName("packageName") val packageName: String = "",
+    @SerialName("suggestedVersionCode") val suggestedVersionCode: Long = 0L,
+    @SerialName("packages") val packages: List<FDroidVersionEntry> = emptyList()
+)
+
+fun parseSha256Digest(digest: String?): String? {
+    if (digest.isNullOrBlank()) return null
+    val trimmed = digest.trim()
+    val hex = if (trimmed.startsWith("sha256:", ignoreCase = true)) {
+        trimmed.substringAfter(":")
+    } else {
+        trimmed
+    }.trim().lowercase()
+    return hex.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+}
