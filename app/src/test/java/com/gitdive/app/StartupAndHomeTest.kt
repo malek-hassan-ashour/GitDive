@@ -299,11 +299,12 @@ class StartupAndHomeTest {
             failed is UiState.Error && failed.error is AppException.RateLimit
         )
 
-        // Retry after API recovers
+        // Retry after API recovers. Wait for a genuinely new state: retryTrending() sets
+        // Loading inside a coroutine, so for a moment the value is still the old error.
         failSearch.set(false)
         vm.retryTrending()
         withTimeout(10_000L) {
-            while (vm.trending.value is UiState.Loading) delay(25)
+            while (vm.trending.value.let { it is UiState.Loading || it === failed }) delay(25)
         }
         val recovered = vm.trending.value
         assertTrue(
