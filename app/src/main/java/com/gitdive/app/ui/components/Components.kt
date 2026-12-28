@@ -1,8 +1,9 @@
 package com.gitdive.app.ui.components
 
-import com.gitdive.app.ui.LocalAppLanguage
-
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,12 +20,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Assignment
+import androidx.compose.material.icons.automirrored.rounded.Assignment
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Message
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Message
+import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
@@ -32,8 +39,10 @@ import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -42,8 +51,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,12 +63,17 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import coil.compose.AsyncImage
+import com.gitdive.app.R
+import com.gitdive.app.data.findCategory
+import com.gitdive.app.data.local.AppLanguage
 import com.gitdive.app.data.model.AppException
 import com.gitdive.app.data.model.ContentState
 import com.gitdive.app.data.model.RepoCard
+import com.gitdive.app.data.model.RepoSource
 import com.gitdive.app.ui.AppStrings
+import com.gitdive.app.ui.LocalAppLanguage
 import com.gitdive.app.ui.LocalAppStrings
-import com.gitdive.app.ui.theme.AmberSoft
+import com.gitdive.app.ui.theme.AmberStar
 import com.gitdive.app.ui.theme.CatAndroid
 import com.gitdive.app.ui.theme.CatCommunication
 import com.gitdive.app.ui.theme.CatDevelopment
@@ -68,7 +85,10 @@ import com.gitdive.app.ui.theme.CatProductivity
 import com.gitdive.app.ui.theme.CatUtilities
 import com.gitdive.app.ui.theme.CatWeb
 import com.gitdive.app.ui.theme.Green
+import com.gitdive.app.ui.theme.GreenDarkBg
+import com.gitdive.app.ui.theme.GreenDarkFg
 import com.gitdive.app.ui.theme.GreenSoft
+import com.gitdive.app.ui.theme.LocalIsDarkTheme
 import com.gitdive.app.util.Fmt
 
 /* -------------------- UiState -------------------- */
@@ -79,7 +99,6 @@ sealed interface UiState<out T> {
     data class Success<T>(val data: T) : UiState<T>
 }
 
-/** Minimal ViewModel factory for constructor injection. */
 class VMFactory(private val creator: () -> ViewModel) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T = creator() as T
@@ -100,11 +119,14 @@ fun AppException.toMessage(strings: AppStrings): String = when (this) {
 /* -------------------- category visuals -------------------- */
 
 fun categoryIcon(slug: String): ImageVector = when (slug) {
+    "all" -> Icons.Rounded.Apps
     "android" -> Icons.Rounded.Smartphone
+    "crossplatform" -> Icons.Rounded.Devices
+    "desktop" -> Icons.Rounded.LaptopMac
     "media" -> Icons.Rounded.PlayArrow
     "privacy" -> Icons.Rounded.Shield
-    "communication" -> Icons.Rounded.Message
-    "productivity" -> Icons.Rounded.Assignment
+    "communication" -> Icons.AutoMirrored.Rounded.Message
+    "productivity" -> Icons.AutoMirrored.Rounded.Assignment
     "development" -> Icons.Rounded.Code
     "utilities" -> Icons.Rounded.Build
     "web" -> Icons.Rounded.Public
@@ -114,7 +136,10 @@ fun categoryIcon(slug: String): ImageVector = when (slug) {
 }
 
 fun categoryColor(slug: String): Color = when (slug) {
+    "all" -> CatCommunication
     "android" -> CatAndroid
+    "crossplatform" -> CatWeb
+    "desktop" -> CatDevelopment
     "media" -> CatMedia
     "privacy" -> CatPrivacy
     "communication" -> CatCommunication
@@ -127,22 +152,63 @@ fun categoryColor(slug: String): Color = when (slug) {
     else -> CatUtilities
 }
 
-/** Localized category label driven by the in-app language setting. */
 @Composable
 fun categoryLabel(slug: String): String {
     val language = LocalAppLanguage.current
-    val category = com.gitdive.app.data.findCategory(slug) ?: return slug
-    return if (language == com.gitdive.app.data.local.AppLanguage.ENGLISH) category.en else category.ar
+    val category = findCategory(slug) ?: return slug
+    return if (language == AppLanguage.ENGLISH) category.en else category.ar
+}
+
+/* -------------------- reusable hairline card -------------------- */
+
+@Composable
+fun appCardBorder(alpha: Float = 0.72f): BorderStroke =
+    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = alpha))
+
+@Composable
+fun AppCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(18.dp),
+    color: Color = MaterialTheme.colorScheme.surface,
+    border: BorderStroke = appCardBorder(),
+    onClick: (() -> Unit)? = null,
+    content: @Composable () -> Unit
+) {
+    if (onClick != null) {
+        Surface(
+            modifier = modifier,
+            shape = shape,
+            color = color,
+            border = border,
+            onClick = onClick,
+            content = content
+        )
+    } else {
+        Surface(
+            modifier = modifier,
+            shape = shape,
+            color = color,
+            border = border,
+            content = content
+        )
+    }
 }
 
 /* -------------------- small pieces -------------------- */
 
 @Composable
 fun GitDiveLogo(modifier: Modifier = Modifier) {
-    androidx.compose.foundation.Image(
-        painter = androidx.compose.ui.res.painterResource(com.gitdive.app.R.drawable.logo),
+    Image(
+        painter = painterResource(R.drawable.logo),
         contentDescription = "GitDive",
-        modifier = modifier.clip(RoundedCornerShape(10.dp))
+        contentScale = ContentScale.Crop,
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(12.dp)
+            )
     )
 }
 
@@ -150,38 +216,138 @@ fun GitDiveLogo(modifier: Modifier = Modifier) {
 fun SectionHeader(
     title: String,
     modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    iconTint: Color = MaterialTheme.colorScheme.primary,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
-        if (actionLabel != null && onAction != null) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            if (leadingIcon != null) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(iconTint.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = leadingIcon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
             Text(
-                text = actionLabel,
-                color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.clickable(onClick = onAction)
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (actionLabel != null && onAction != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onAction)
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 8.dp)
+            ) {
+                Text(
+                    text = actionLabel,
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+/** Source badge clearly identifying GitHub, F-Droid, or Both with dark-mode-safe contrast. */
+@Composable
+fun SourceBadge(source: RepoSource, modifier: Modifier = Modifier) {
+    val strings = LocalAppStrings.current
+    val dark = LocalIsDarkTheme.current
+    val (bg, fg, label, icon) = when (source) {
+        RepoSource.GITHUB -> Quad(
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+            strings.sourceGitHub,
+            Icons.Rounded.Code
+        )
+        RepoSource.FDROID -> Quad(
+            if (dark) GreenDarkBg else GreenSoft,
+            if (dark) GreenDarkFg else Green,
+            strings.sourceFDroid,
+            Icons.Rounded.Verified
+        )
+        RepoSource.BOTH -> Quad(
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer,
+            strings.sourceBoth,
+            Icons.Rounded.Verified
+        )
+    }
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(7.dp),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(11.dp)
+            )
+            Text(
+                text = label,
+                color = fg,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
             )
         }
     }
 }
 
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
 /** Honest state badge — READY only when a real APK asset was verified. */
 @Composable
 fun StateBadge(state: ContentState) {
     val strings = LocalAppStrings.current
+    val dark = LocalIsDarkTheme.current
     val (bg, fg, label) = when (state) {
-        ContentState.READY -> Triple(GreenSoft, Green, strings.stateReady)
+        ContentState.READY -> Triple(
+            if (dark) GreenDarkBg else GreenSoft,
+            if (dark) GreenDarkFg else Green,
+            strings.stateReady
+        )
         ContentState.RELEASE -> Triple(
             MaterialTheme.colorScheme.primaryContainer,
             MaterialTheme.colorScheme.onPrimaryContainer,
@@ -199,23 +365,39 @@ fun StateBadge(state: ContentState) {
         )
     }
     Surface(color = bg, shape = RoundedCornerShape(8.dp)) {
-        Text(
-            text = label,
-            color = fg,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (state == ContentState.READY) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+            Text(
+                text = label,
+                color = fg,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
     }
 }
 
 @Composable
 fun Avatar(url: String, size: Int, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape((size / 4.2f).dp)
     Box(
         modifier = modifier
             .size(size.dp)
-            .clip(RoundedCornerShape((size / 5).dp))
+            .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), shape)
     ) {
         AsyncImage(
             model = url,
@@ -236,7 +418,11 @@ fun LoadingBox(modifier: Modifier = Modifier) {
             .height(180.dp),
         contentAlignment = Alignment.Center
     ) {
-        CircularProgressIndicator()
+        CircularProgressIndicator(
+            strokeWidth = 3.dp,
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant
+        )
     }
 }
 
@@ -247,41 +433,66 @@ fun ErrorBox(
     onRetry: (() -> Unit)? = null
 ) {
     val strings = LocalAppStrings.current
-    Column(
+    AppCard(
         modifier = modifier
             .fillMaxWidth()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        shape = RoundedCornerShape(20.dp)
     ) {
-        Icon(
-            imageVector = Icons.Rounded.CloudOff,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.outline,
-            modifier = Modifier.size(40.dp)
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = error.toMessage(strings),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-        if (onRetry != null) {
-            Spacer(Modifier.height(12.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.primary,
-                shape = RoundedCornerShape(12.dp),
-                onClick = onRetry
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)),
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Icon(
+                    imageVector = Icons.Rounded.CloudOff,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = error.toMessage(strings),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            if (onRetry != null) {
+                Spacer(Modifier.height(14.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    shape = RoundedCornerShape(12.dp),
+                    onClick = onRetry,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("retry_button")
                 ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(strings.actionRetry, color = MaterialTheme.colorScheme.onPrimary,
-                        style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            strings.actionRetry,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             }
         }
@@ -300,21 +511,35 @@ fun EmptyState(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(32.dp),
+            .padding(horizontal = 28.dp, vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
             modifier = Modifier
-                .size(72.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .size(76.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))
+                .border(
+                    1.dp,
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                    RoundedCornerShape(24.dp)
+                ),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.outline,
-                modifier = Modifier.size(32.dp))
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(34.dp)
+            )
         }
-        Spacer(Modifier.height(16.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(18.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
         Spacer(Modifier.height(6.dp))
         Text(
             body,
@@ -323,18 +548,24 @@ fun EmptyState(
             textAlign = TextAlign.Center
         )
         if (ctaLabel != null && onCta != null) {
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(18.dp))
             Surface(
                 color = MaterialTheme.colorScheme.primary,
                 shape = RoundedCornerShape(14.dp),
-                onClick = onCta
+                onClick = onCta,
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text(
-                    ctaLabel,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
-                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp)
+                ) {
+                    Text(
+                        ctaLabel,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }
@@ -342,31 +573,33 @@ fun EmptyState(
 
 /* -------------------- cards -------------------- */
 
-/** Standard list item for a repo/app. */
+/** Standard list item for a repo/app, showing source badge and real timestamp. */
 @Composable
 fun RepoCardItem(
     card: RepoCard,
     modifier: Modifier = Modifier,
+    showAbsoluteTimestamp: Boolean = false,
     onClick: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    Surface(
+    val timestampIso = card.pushedAt.ifBlank { card.updatedAt.ifBlank { card.createdAt } }
+    AppCard(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 5.dp)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp
+            .padding(horizontal = 16.dp, vertical = 5.dp),
+        onClick = onClick
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Avatar(url = card.avatar, size = 48)
+            Avatar(url = card.avatar, size = 50)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text(
                         text = card.display,
                         style = MaterialTheme.typography.titleSmall,
@@ -375,11 +608,9 @@ fun RepoCardItem(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (card.contentState == ContentState.READY) {
-                        Spacer(Modifier.width(6.dp))
-                        StateBadge(state = card.contentState)
-                    }
+                    SourceBadge(source = card.source)
                 }
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = card.description.ifBlank { card.fullName },
                     style = MaterialTheme.typography.bodySmall,
@@ -387,31 +618,71 @@ fun RepoCardItem(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Star, contentDescription = null,
-                        tint = AmberSoftStar, modifier = Modifier.size(13.dp))
-                    Text(" ${Fmt.count(card.stars.toLong())}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    card.language?.let {
-                        Spacer(Modifier.width(8.dp))
-                        Text("• $it", style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (card.contentState == ContentState.READY) {
+                        StateBadge(state = card.contentState)
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Text("• ${strings.relative(card.pushedAt)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (card.source != RepoSource.FDROID) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Rounded.Star,
+                                contentDescription = null,
+                                tint = AmberStar,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                " ${Fmt.count(card.stars.toLong())}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        card.language?.let { lang ->
+                            Text(
+                                text = lang,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        card.fdroidInfo?.let { info ->
+                            Text(
+                                "v${info.versionName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    if (timestampIso.isNotBlank()) {
+                        val label = if (showAbsoluteTimestamp) {
+                            "${strings.relative(timestampIso)} (${Fmt.dateTime(timestampIso)})"
+                        } else {
+                            strings.relative(timestampIso)
+                        }
+                        if (label.isNotBlank()) {
+                            Text(
+                                text = "• $label",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-private val AmberSoftStar = Color(0xFFF59E0B)
-
-/** Compact card for horizontal "trending" carousels. */
+/** Compact card for horizontal "trending" carousels with rank pill. */
 @Composable
 fun TrendingCard(
     card: RepoCard,
@@ -419,53 +690,84 @@ fun TrendingCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Surface(
-        modifier = modifier
-            .width(132.dp)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp
+    val rankColor = when (rank) {
+        1 -> AmberStar
+        2 -> Color(0xFF94A3B8)
+        3 -> Color(0xFFD97706)
+        else -> MaterialTheme.colorScheme.primary
+    }
+    AppCard(
+        modifier = modifier.width(142.dp),
+        shape = RoundedCornerShape(18.dp),
+        onClick = onClick
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Avatar(url = card.avatar, size = 52)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = card.display,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = card.owner,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Star, contentDescription = null,
-                    tint = AmberSoftStar, modifier = Modifier.size(13.dp))
-                Text(" ${Fmt.count(card.stars.toLong())}",
-                    style = MaterialTheme.typography.labelSmall)
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                color = rankColor.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+            ) {
+                Text(
+                    text = "#$rank",
+                    color = rankColor,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "#$rank",
-                color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Avatar(url = card.avatar, size = 54)
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = card.display,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = card.owner,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = AmberStar,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            " ${Fmt.count(card.stars.toLong())}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
-/** Home category tile. */
+/** Home category tile with soft tinted icon well and crisp hairline border. */
 @Composable
 fun CategoryTile(
     title: String,
@@ -474,24 +776,31 @@ fun CategoryTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Surface(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp
+    AppCard(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        onClick = onClick
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(accent.copy(alpha = 0.14f)),
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(accent.copy(alpha = 0.13f))
+                    .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(14.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(22.dp)
+                )
             }
             Spacer(Modifier.height(8.dp))
             Text(
@@ -499,23 +808,25 @@ fun CategoryTile(
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
             )
         }
     }
 }
 
-/** Back button shared by detail screens. */
+/** Back button with full 48dp accessibility touch target. */
 @Composable
 fun BackButton(onBack: () -> Unit) {
-    Icon(
-        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.onBackground,
-        modifier = Modifier
-            .clip(CircleShape)
-            .clickable(onClick = onBack)
-            .padding(8.dp)
-            .size(22.dp)
-    )
+    IconButton(
+        onClick = onBack,
+        modifier = Modifier.testTag("back_button")
+    ) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+            contentDescription = "Back",
+            tint = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.size(22.dp)
+        )
+    }
 }
