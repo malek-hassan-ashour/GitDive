@@ -2,11 +2,14 @@ package com.gitdive.app.util
 
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 object Fmt {
+
+    private val DATE_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
     /** 1,234 -> "1.2K" / 5,600,000 -> "5.6M" */
     fun count(n: Long): String {
@@ -21,7 +24,6 @@ object Fmt {
 
     private fun trim(v: Double): String =
         if (v >= 100) String.format("%.0f", v)
-        else if (v >= 10) String.format("%.1f", v)
         else String.format("%.1f", v)
 
     /** bytes -> "3.4 MB" */
@@ -34,6 +36,24 @@ object Fmt {
         return String.format("%.1f GB", mb / 1024.0)
     }
 
+    /** bytes/sec -> "4.2 MB/s" */
+    fun speed(bytesPerSecond: Long): String {
+        if (bytesPerSecond <= 0L) return ""
+        return "${size(bytesPerSecond)}/s"
+    }
+
+    /** seconds -> "12s", "2m 05s", "1h 12m" */
+    fun eta(seconds: Long): String {
+        val s = seconds.coerceAtLeast(0L)
+        if (s < 60L) return "${s}s"
+        val m = s / 60L
+        val remS = s % 60L
+        if (m < 60L) return String.format("%dm %02ds", m, remS)
+        val h = m / 60L
+        val remM = m % 60L
+        return String.format("%dh %02dm", h, remM)
+    }
+
     /** ISO-8601 -> "2024-05-12" */
     fun date(iso: String?): String {
         if (iso.isNullOrBlank()) return ""
@@ -41,18 +61,29 @@ object Fmt {
             val instant = Instant.parse(iso)
             val local = LocalDate.ofInstant(instant, ZoneId.systemDefault())
             local.format(DateTimeFormatter.ISO_LOCAL_DATE)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             iso.take(10)
         }
     }
 
+    /** ISO-8601 -> "2024-05-12 14:35" */
+    fun dateTime(iso: String?): String {
+        if (iso.isNullOrBlank()) return ""
+        return try {
+            val instant = Instant.parse(iso)
+            val local = LocalDateTime.ofInstant(instant, ZoneId.systemDefault())
+            local.format(DATE_TIME_FMT)
+        } catch (_: Exception) {
+            iso.take(16).replace('T', ' ')
+        }
+    }
+
     /** Relative time in minutes/hours/days. Returns null when undecodable. */
-    fun relativeParts(iso: String?): Pair<Long, ChronoUnit>? {
+    fun relativeParts(iso: String?, now: Instant = Instant.now()): Pair<Long, ChronoUnit>? {
         if (iso.isNullOrBlank()) return null
         return try {
             val t = Instant.parse(iso)
-            val now = Instant.now()
-            val minutes = ChronoUnit.MINUTES.between(t, now)
+            val minutes = ChronoUnit.MINUTES.between(t, now).coerceAtLeast(0L)
             when {
                 minutes < 1 -> 0L to ChronoUnit.MINUTES
                 minutes < 60 -> minutes to ChronoUnit.MINUTES
@@ -61,7 +92,7 @@ object Fmt {
                 minutes < 60 * 24 * 365 -> minutes / (60 * 24 * 30) to ChronoUnit.MONTHS
                 else -> minutes / (60 * 24 * 365) to ChronoUnit.YEARS
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
