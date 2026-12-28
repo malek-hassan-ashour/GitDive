@@ -156,7 +156,7 @@ Security issues: follow [SECURITY.md](SECURITY.md) instead of opening a public i
 
 ## License
 
-No `LICENSE` file has been committed yet, so all rights remain with the author, Malek Hassan Ashour. Third-party libraries and the repositories GitDive lists keep their own licenses.
+GitDive is released under the [GNU General Public License v3.0](LICENSE). Third-party libraries and the repositories GitDive lists keep their own licenses.
 
 ## Star it, fork it, share it
 
