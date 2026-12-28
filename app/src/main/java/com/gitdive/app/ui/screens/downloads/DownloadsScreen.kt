@@ -1,9 +1,16 @@
 package com.gitdive.app.ui.screens.downloads
 
-import android.app.DownloadManager
-
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,11 +26,22 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Inbox
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -30,17 +49,40 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gitdive.app.AppContainer
-import com.gitdive.app.data.local.DownloadRecord
+import com.gitdive.app.data.download.DownloadLiveStats
+import com.gitdive.app.data.download.DownloadNotificationHelper
+import com.gitdive.app.data.local.db.DownloadRecordEntity
+import com.gitdive.app.data.local.db.DownloadStatusCode
+import com.gitdive.app.ui.AppStrings
 import com.gitdive.app.ui.LocalAppStrings
+import com.gitdive.app.ui.components.AppCard
 import com.gitdive.app.ui.components.EmptyState
 import com.gitdive.app.ui.components.vmFactory
+import com.gitdive.app.ui.theme.Green
+import com.gitdive.app.ui.theme.GreenDarkBg
+import com.gitdive.app.ui.theme.GreenDarkFg
+import com.gitdive.app.ui.theme.GreenSoft
+import com.gitdive.app.ui.theme.JetBrainsMonoFontFamily
+import com.gitdive.app.ui.theme.LocalIsDarkTheme
+import com.gitdive.app.ui.theme.TerminalBg
+import com.gitdive.app.ui.theme.TerminalBorder
+import com.gitdive.app.ui.theme.TerminalText
 import com.gitdive.app.util.Fmt
 
 @Composable
@@ -49,16 +91,171 @@ fun DownloadsScreen(container: AppContainer) {
         DownloadsViewModel(container.downloads)
     })
     val records by vm.records.collectAsState()
-    val statuses by vm.statuses.collectAsState()
-    val strings = LocalAppStrings.current
+    val liveStats by vm.liveStats.collectAsState()
+    val context = LocalContext.current
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Text(
-            text = strings.downloadsScreenTitle,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-        )
+    var notifGranted by remember {
+        mutableStateOf(DownloadNotificationHelper.hasNotificationPermission(context))
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notifGranted = granted
+    }
+
+    DownloadsScreenContent(
+        records = records,
+        liveStats = liveStats,
+        showNotificationBanner = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifGranted,
+        onRequestNotifications = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        },
+        onPause = { vm.pause(it) },
+        onResume = { vm.resume(it) },
+        onInstall = { vm.openVerified(it) },
+        onRemove = { vm.remove(it) }
+    )
+}
+
+@Composable
+fun DownloadsScreenContent(
+    records: List<DownloadRecordEntity>,
+    liveStats: Map<String, DownloadLiveStats> = emptyMap(),
+    showNotificationBanner: Boolean = false,
+    onRequestNotifications: () -> Unit = {},
+    onPause: (DownloadRecordEntity) -> Unit,
+    onResume: (DownloadRecordEntity) -> Unit,
+    onInstall: (DownloadRecordEntity) -> Unit,
+    onRemove: (DownloadRecordEntity) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val verifiedCount = records.count { it.status == DownloadStatusCode.VERIFIED }
+    val activeCount = records.count {
+        it.status == DownloadStatusCode.QUEUED ||
+            it.status == DownloadStatusCode.RUNNING ||
+            it.status == DownloadStatusCode.VERIFYING
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("downloads_screen")
+    ) {
+        Surface(color = MaterialTheme.colorScheme.surface) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Text(
+                        text = strings.downloadsScreenTitle,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+
+                if (records.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SummaryChip(
+                            label = strings.downloadVerified,
+                            count = verifiedCount,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        SummaryChip(
+                            label = strings.downloadRunning,
+                            count = activeCount,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        SummaryChip(
+                            label = strings.searchScopeAll,
+                            count = records.size,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
+
+        if (showNotificationBanner) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.NotificationsActive,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.notifPermissionTitle,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = strings.notifPermissionBody,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = RoundedCornerShape(10.dp),
+                        onClick = onRequestNotifications,
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .testTag("enable_notifications_button")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = strings.notifPermissionAction,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
         if (records.isEmpty()) {
             EmptyState(
@@ -67,14 +264,16 @@ fun DownloadsScreen(container: AppContainer) {
                 body = strings.emptyDownloadsBody
             )
         } else {
-            LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
-                items(records, key = { it.downloadId }) { record ->
+            LazyColumn(contentPadding = PaddingValues(top = 10.dp, bottom = 20.dp)) {
+                items(records, key = { it.id }) { record ->
                     DownloadRow(
                         record = record,
-                        status = statuses[record.downloadId],
+                        stats = liveStats[record.id],
                         strings = strings,
-                        onOpen = { vm.open(record) },
-                        onRemove = { vm.remove(record) }
+                        onPause = { onPause(record) },
+                        onResume = { onResume(record) },
+                        onInstall = { onInstall(record) },
+                        onRemove = { onRemove(record) }
                     )
                 }
             }
@@ -83,43 +282,119 @@ fun DownloadsScreen(container: AppContainer) {
 }
 
 @Composable
+private fun SummaryChip(
+    label: String,
+    count: Int,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = color.copy(alpha = 0.1f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.2f))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = color
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun DownloadRow(
-    record: DownloadRecord,
-    status: com.gitdive.app.data.local.DownloadStatus?,
-    strings: com.gitdive.app.ui.AppStrings,
-    onOpen: () -> Unit,
+    record: DownloadRecordEntity,
+    stats: DownloadLiveStats?,
+    strings: AppStrings,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onInstall: () -> Unit,
     onRemove: () -> Unit
 ) {
-    val stateLabel = when (status?.state) {
-        DownloadManager.STATUS_SUCCESSFUL -> strings.downloadSuccess
-        DownloadManager.STATUS_RUNNING -> strings.downloadRunning
-        DownloadManager.STATUS_PENDING -> strings.downloadPending
-        DownloadManager.STATUS_PAUSED -> strings.downloadPaused
-        DownloadManager.STATUS_FAILED -> strings.downloadFailed
+    var showLog by remember { mutableStateOf(false) }
+    val dark = LocalIsDarkTheme.current
+
+    val stateLabel = when (record.status) {
+        DownloadStatusCode.QUEUED -> strings.downloadQueued
+        DownloadStatusCode.RUNNING -> strings.downloadRunning
+        DownloadStatusCode.PAUSED -> strings.downloadPaused
+        DownloadStatusCode.VERIFYING -> strings.downloadVerifying
+        DownloadStatusCode.VERIFIED -> strings.downloadVerified
+        DownloadStatusCode.FAILED -> strings.downloadFailed
+        DownloadStatusCode.CANCELLED -> strings.downloadCancelled
         else -> strings.downloadUnknown
     }
-    val done = status?.state == DownloadManager.STATUS_SUCCESSFUL
 
-    Surface(
+    val isVerified = record.status == DownloadStatusCode.VERIFIED
+    val isFailed = record.status == DownloadStatusCode.FAILED
+    val isRunning = record.status == DownloadStatusCode.RUNNING
+    val isActive = isRunning ||
+        record.status == DownloadStatusCode.QUEUED ||
+        record.status == DownloadStatusCode.VERIFYING
+    val canResume = record.status == DownloadStatusCode.PAUSED || isFailed
+
+    val accentColor = when {
+        isVerified -> if (dark) GreenDarkFg else Green
+        isFailed -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val badgeBg = when {
+        isVerified -> if (dark) GreenDarkBg else GreenSoft
+        isFailed -> MaterialTheme.colorScheme.errorContainer
+        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+    }
+
+    AppCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 5.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("download_item_${record.id}"),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(
+            1.dp,
+            if (isVerified) accentColor.copy(alpha = 0.35f)
+            else if (isFailed) MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
+        )
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    Icons.Rounded.Download,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(10.dp))
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(badgeBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = when {
+                            isVerified -> Icons.Rounded.VerifiedUser
+                            isFailed -> Icons.Rounded.ErrorOutline
+                            else -> Icons.Rounded.Download
+                        },
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = record.assetName,
@@ -128,78 +403,288 @@ private fun DownloadRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "${record.owner}/${record.repo} • ${Fmt.size(record.size)}",
+                        text = "${record.owner}/${record.repo} • ${record.source.uppercase()} • ${Fmt.size(record.totalBytes.coerceAtLeast(record.size))}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Icon(
-                    Icons.Rounded.Delete,
-                    contentDescription = strings.remove,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .clickable(onClick = onRemove)
-                        .padding(6.dp)
-                        .size(18.dp)
-                )
+                IconButton(onClick = onRemove) {
+                    Icon(
+                        Icons.Rounded.Delete,
+                        contentDescription = strings.remove,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
 
-            // Real progress from the system DownloadManager.
-            val soFar = status?.soFar ?: 0L
-            val total = status?.total ?: record.size
-            if (status?.state == DownloadManager.STATUS_RUNNING && total > 0) {
+            val total = record.totalBytes.coerceAtLeast(record.size)
+            if ((isRunning || record.status == DownloadStatusCode.PAUSED) && total > 0) {
+                val fraction = (record.bytesDownloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
                 LinearProgressIndicator(
-                    progress = { (soFar.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth()
+                    progress = { fraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(6.dp)),
+                    color = accentColor,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    strokeCap = StrokeCap.Round
                 )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "$stateLabel • ${Fmt.size(soFar)} / ${Fmt.size(total)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "$stateLabel • ${Fmt.size(record.bytesDownloaded)} / ${Fmt.size(total)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "${(fraction * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor
+                    )
+                }
+
+                // Live speed, ETA, and parallel thread badge while actively transferring
+                if (isRunning && stats != null && (stats.bytesPerSecond > 0L || stats.segments > 1)) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (stats.bytesPerSecond > 0L) {
+                            Surface(
+                                shape = RoundedCornerShape(7.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Bolt,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = Fmt.speed(stats.bytesPerSecond),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
+                        if (stats.segments > 1) {
+                            Surface(
+                                shape = RoundedCornerShape(7.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = "${stats.segments}× ${strings.turboParallelLabel}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        stats.etaSeconds?.takeIf { it > 0L }?.let { eta ->
+                            Text(
+                                text = Fmt.eta(eta),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            } else if (record.status == DownloadStatusCode.VERIFYING) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(6.dp)),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    strokeCap = StrokeCap.Round
                 )
-            } else {
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = stateLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (done) MaterialTheme.colorScheme.tertiary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = if (done) FontWeight.Bold else FontWeight.Normal
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
                 )
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = badgeBg
+                ) {
+                    Text(
+                        text = record.errorMessage?.let { "$stateLabel: $it" } ?: stateLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accentColor,
+                        fontWeight = if (isVerified || isFailed) FontWeight.Bold else FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
             }
 
-            if (done) {
+            if (!record.actualSha256.isNullOrBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Surface(
-                    modifier = Modifier.clickable(onClick = onOpen),
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primary
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
                 ) {
+                    Text(
+                        text = "${strings.sha256Label}: ${record.actualSha256.take(20)}…",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            Spacer(Modifier.height(8.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isActive && record.status != DownloadStatusCode.VERIFYING) {
+                    ActionPill(
+                        icon = Icons.Rounded.Pause,
+                        label = strings.pause,
+                        primary = false,
+                        onClick = onPause
+                    )
+                }
+                if (canResume) {
+                    ActionPill(
+                        icon = Icons.Rounded.PlayArrow,
+                        label = strings.resume,
+                        primary = true,
+                        onClick = onResume
+                    )
+                }
+                if (isVerified) {
+                    ActionPill(
+                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                        label = strings.installVerified,
+                        primary = true,
+                        onClick = onInstall,
+                        modifier = Modifier.testTag("install_verified_button")
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (record.verificationLog.isNotBlank()) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showLog = !showLog }
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 8.dp)
+                            .testTag("toggle_verification_log"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            Icons.Rounded.OpenInNew,
+                            imageVector = Icons.Rounded.Terminal,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(14.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
                         Text(
-                            text = strings.open,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
+                            text = strings.verificationLog,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Icon(
+                            if (showLog) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
             }
+
+            AnimatedVisibility(visible = showLog) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(TerminalBg)
+                        .border(1.dp, TerminalBorder, RoundedCornerShape(12.dp))
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        text = record.verificationLog,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = TerminalText,
+                        modifier = Modifier.testTag("verification_log_text")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionPill(
+    icon: ImageVector,
+    label: String,
+    primary: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.heightIn(min = 44.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                color = if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
         }
     }
 }
