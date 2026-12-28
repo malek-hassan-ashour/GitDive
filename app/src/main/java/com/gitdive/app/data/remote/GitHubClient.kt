@@ -42,8 +42,11 @@ object GitHubClient {
     fun create(tokenProvider: () -> String?): GitHubApiService {
         val okHttp = OkHttpClient.Builder()
             .addInterceptor(GitDiveHeaders(tokenProvider))
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
 
         return Retrofit.Builder()

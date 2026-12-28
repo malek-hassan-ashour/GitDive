@@ -8,8 +8,11 @@ import com.gitdive.app.data.local.db.CollectionWithFavorites
 import com.gitdive.app.data.model.AppException
 import com.gitdive.app.data.model.RepoDetail
 import com.gitdive.app.ui.components.UiState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 class RepoDetailViewModel(
     private val repository: AppRepository,
@@ -42,11 +45,18 @@ class RepoDetailViewModel(
         }
     }
 
+    private var loadJob: Job? = null
+
     fun load() {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             detail.value = UiState.Loading
             detail.value = try {
-                UiState.Success(repository.getRepoDetail(owner, repo))
+                withTimeout(20_000L) {
+                    UiState.Success(repository.getRepoDetail(owner, repo))
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 UiState.Error((e as? AppException) ?: AppException.Generic())
             }

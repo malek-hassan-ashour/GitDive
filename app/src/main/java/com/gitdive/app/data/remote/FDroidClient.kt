@@ -31,8 +31,10 @@ object FDroidClient {
     fun create(baseUrl: String = BASE_URL): FDroidApiService {
         val okHttp = OkHttpClient.Builder()
             .addInterceptor(FDroidHeaders())
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
 
         return Retrofit.Builder()

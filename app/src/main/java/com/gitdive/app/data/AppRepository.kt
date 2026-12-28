@@ -21,10 +21,20 @@ import com.gitdive.app.data.model.parseSha256Digest
 import com.gitdive.app.data.remote.FDroidApiService
 import com.gitdive.app.data.remote.FDroidIndexV2Parser
 import com.gitdive.app.data.remote.GitHubApiService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import retrofit2.HttpException
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -51,6 +61,8 @@ class AppRepository(
     private val callTimestamps = ArrayDeque<Long>()
     private val callTimestampsLock = Any()
 
+    private val fdroidIndexMutex = Mutex()
+
     // Cached F-Droid index snapshot (lightweight list parsed from index-v2.json)
     @Volatile
     private var fdroidIndexCache: List<FDroidPackageInfo>? = null
@@ -61,8 +73,10 @@ class AppRepository(
     companion object {
         private const val TTL_MS = 10 * 60 * 1000L
         private const val FRESH_LIVE_TTL_MS = 30 * 1000L
+        private const val MAX_CACHE_ENTRIES = 120
         private const val FDROID_INDEX_TTL_MS = 15 * 60 * 1000L
         private const val FDROID_INDEX_MAX_ITEMS = 4000
+        private const val FDROID_INDEX_TIMEOUT_MS = 12_000L
         private const val FDROID_REPO_BASE = "https://f-droid.org/repo"
 
         private val GITHUB_URL_REGEX =
@@ -265,7 +279,7 @@ class AppRepository(
             val scopeQualifier = when {
                 type == CategoryType.ALL && isDefaultScope -> ""
                 type == CategoryType.APPS && isDefaultScope ->
-                    "topic:android OR topic:android-app OR topic:apk OR topic:flutter OR topic:react-native OR topic:mobile-app OR topic:desktop-app"
+                    "topic:android-app OR topic:android OR topic:flutter"
                 type == CategoryType.PROJECTS && isDefaultScope -> "topic:android OR topic:open-source"
                 else -> ""
             }
@@ -321,8 +335,20 @@ class AppRepository(
             }
         }
         val value = withCallBudget { fetch() }
+        pruneCacheIfNeeded()
         cache[key] = CacheEntry(System.currentTimeMillis(), value)
         return value
+    }
+
+    private fun pruneCacheIfNeeded() {
+        val now = System.currentTimeMillis()
+        if (cache.size < MAX_CACHE_ENTRIES) return
+        val expiredKeys = cache.entries.filter { now - it.value.at >= TTL_MS }.map { it.key }
+        expiredKeys.forEach { cache.remove(it) }
+        if (cache.size >= MAX_CACHE_ENTRIES) {
+            val oldest = cache.entries.sortedBy { it.value.at }.take(cache.size - MAX_CACHE_ENTRIES + 16)
+            oldest.forEach { cache.remove(it.key) }
+        }
     }
 
     private suspend fun <T> withCallBudget(block: suspend () -> T): T {
@@ -335,10 +361,11 @@ class AppRepository(
         }
         return try {
             block()
+        } catch (e: CancellationException) {
+            synchronized(callTimestampsLock) { callTimestamps.remove(now) }
+            throw e
         } catch (e: Exception) {
-            synchronized(callTimestampsLock) {
-                if (callTimestamps.isNotEmpty()) callTimestamps.removeLast()
-            }
+            synchronized(callTimestampsLock) { callTimestamps.remove(now) }
             throw e
         }
     }
@@ -355,41 +382,50 @@ class AppRepository(
 
     private fun mapError(e: Exception): AppException = when (e) {
         is AppException -> e
-        is HttpException -> when (e.code()) {
-            403, 429 -> AppException.RateLimit()
-            404 -> AppException.NotFound()
-            in 500..599 -> AppException.Network()
+        is HttpException -> when {
+            e.code() == 403 || e.code() == 429 -> AppException.RateLimit()
+            e.response()?.headers()?.get("X-RateLimit-Remaining") == "0" -> AppException.RateLimit()
+            e.code() == 404 -> AppException.NotFound()
+            e.code() in 500..599 -> AppException.Network()
             else -> AppException.Generic()
         }
-        is IOException -> AppException.Network()
+        is TimeoutCancellationException, is InterruptedIOException, is IOException -> AppException.Network()
         else -> AppException.Generic()
     }
 
-    private suspend fun <T> guarded(block: suspend () -> T): T = try {
-        block()
-    } catch (e: Exception) {
-        throw mapError(e)
+    private suspend fun <T> guarded(block: suspend () -> T): T = withContext(Dispatchers.IO) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw mapError(e)
+        }
     }
 
     /* -------------------- F-Droid helpers -------------------- */
 
-    private suspend fun loadFDroidIndexIfNeeded(): List<FDroidPackageInfo> {
-        val service = fdroidApi ?: return emptyList()
+    private suspend fun loadFDroidIndexIfNeeded(): List<FDroidPackageInfo> = fdroidIndexMutex.withLock {
+        val service = fdroidApi ?: return@withLock emptyList()
         val cachedList = fdroidIndexCache
         if (cachedList != null && System.currentTimeMillis() - fdroidIndexCachedAt < FDROID_INDEX_TTL_MS) {
-            return cachedList
+            return@withLock cachedList
         }
-        return try {
-            val parsed = withContext(Dispatchers.IO) {
-                service.getIndexV2().byteStream().use { stream ->
-                    FDroidIndexV2Parser.parseStream(stream, maxResults = FDROID_INDEX_MAX_ITEMS)
+        return@withLock try {
+            val parsed = withTimeoutOrNull(FDROID_INDEX_TIMEOUT_MS) {
+                withContext(Dispatchers.IO) {
+                    service.getIndexV2().byteStream().use { stream ->
+                        FDroidIndexV2Parser.parseStream(stream, maxResults = FDROID_INDEX_MAX_ITEMS)
+                    }
                 }
-            }
+            } ?: return@withLock cachedList ?: emptyList()
             fdroidIndexCache = parsed
             fdroidIndexCachedAt = System.currentTimeMillis()
             parsed
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
-            emptyList()
+            cachedList ?: emptyList()
         }
     }
 
@@ -473,6 +509,8 @@ class AppRepository(
             )
             cache[key] = CacheEntry(System.currentTimeMillis(), merged)
             merged
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             fromIndex
         }
@@ -488,32 +526,47 @@ class AppRepository(
         sort: String? = null
     ): Pair<Int, List<RepoCard>> = guarded {
         val q = if (scopeAppsOnly) {
-            "$query (topic:android OR topic:android-app OR topic:apk OR topic:flutter OR topic:react-native OR topic:desktop-app OR topic:mobile-app OR topic:app)"
+            "$query (topic:android OR topic:flutter OR topic:mobile-app)"
         } else {
             query
         }
         val ttl = if (sort == "updated") FRESH_LIVE_TTL_MS else TTL_MS
-        val res = cached("search:$q:${sort.orEmpty()}:$page:$perPage", ttlMs = ttl) {
-            api.searchRepos(query = q, sort = sort, order = "desc", perPage = perPage, page = page)
+        var githubError: AppException? = null
+        var resTotal = 0
+        val githubCards = try {
+            val res = cached("search:$q:${sort.orEmpty()}:$page:$perPage", ttlMs = ttl) {
+                api.searchRepos(query = q, sort = sort, order = "desc", perPage = perPage, page = page)
+            }
+            resTotal = res.totalCount
+            res.items.map { normalize(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            githubError = mapError(e)
+            emptyList()
         }
-        val githubCards = res.items.map { normalize(it) }
+
         val fdroidCards = if (page == 1 && fdroidApi != null) {
             searchFDroid(query, limit = 25)
         } else {
             emptyList()
         }
+
         val merged = mergeSources(githubCards, fdroidCards)
-        val totalCount = res.totalCount + merged.count { it.source == RepoSource.FDROID }
+        if (merged.isEmpty() && githubError != null) {
+            throw githubError
+        }
+        val totalCount = resTotal + merged.count { it.source == RepoSource.FDROID }
         totalCount to merged
     }
 
     /** Repo card + honest release state (repo + releases calls). */
-    suspend fun getRepoCard(owner: String, repo: String): RepoCard = guarded {
-        val ghRepo = cached("repo:$owner/$repo") { api.getRepo(owner, repo) }
+    suspend fun getRepoCard(owner: String, repo: String, forceRefresh: Boolean = false): RepoCard = guarded {
+        val ghRepo = cached("repo:$owner/$repo", forceRefresh = forceRefresh) { api.getRepo(owner, repo) }
         var card = normalize(ghRepo)
 
         try {
-            val releases = cached("releases:$owner/$repo:20") {
+            val releases = cached("releases:$owner/$repo:20", forceRefresh = forceRefresh) {
                 api.getReleases(owner, repo, perPage = 20)
             }
             val (lite, state) = analyzeReleases(releases)
@@ -522,44 +575,141 @@ class AppRepository(
                 contentState = state,
                 kind = if (state == ContentState.READY) ContentKind.APP else card.kind
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             card = card.copy(contentState = ContentState.UNKNOWN)
         }
         card
     }
 
-    /** Home: verified featured catalog app + real trending search. */
-    suspend fun getDiscover(): DiscoverData = guarded {
-        var featured: RepoCard? = null
-        for (entry in APP_CATALOG.take(5)) {
-            val card = try {
-                getRepoCard(entry.owner, entry.repo)
-            } catch (_: Exception) {
-                null
-            }
-            if (card != null && card.contentState == ContentState.READY) {
-                featured = card.copy(display = entry.display)
-                break
+    /**
+     * Loads a verified featured app independently:
+     * - Queries up to 3 catalog apps in parallel (bounded timeout) so Home never stalls on a serial waterfall.
+     * - If GitHub fails or returns no ready app, falls back to a real F-Droid catalog package.
+     * - Never swallows CancellationException; throws real AppException only if ALL sources fail.
+     */
+    suspend fun getFeaturedApp(forceRefresh: Boolean = false): RepoCard? = guarded {
+        val candidates = APP_CATALOG.take(3)
+        var lastError: AppException? = null
+
+        val ghResults = coroutineScope {
+            candidates.map { entry ->
+                async {
+                    try {
+                        val card = withTimeoutOrNull(8_000L) {
+                            getRepoCard(entry.owner, entry.repo, forceRefresh = forceRefresh)
+                        }
+                        if (card != null && card.contentState == ContentState.READY) {
+                            card.copy(display = entry.display)
+                        } else {
+                            card?.copy(display = entry.display)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        lastError = mapError(e)
+                        null
+                    }
+                }
+            }.awaitAll()
+        }
+
+        val readyGitHub = ghResults.firstOrNull { it != null && it.contentState == ContentState.READY }
+        if (readyGitHub != null) return@guarded readyGitHub
+
+        // Fallback: try real F-Droid package info for the first catalog app with an F-Droid package.
+        if (fdroidApi != null) {
+            for (entry in candidates) {
+                val pkgName = entry.fdroidPackage ?: continue
+                val info = withTimeoutOrNull(6_000L) { fetchFDroidPackage(pkgName) } ?: continue
+                return@guarded fdroidToRepoCard(info).copy(
+                    id = "${entry.owner}/${entry.repo}",
+                    owner = entry.owner,
+                    repo = entry.repo,
+                    fullName = "${entry.owner}/${entry.repo}",
+                    display = entry.display,
+                    htmlUrl = "https://github.com/${entry.owner}/${entry.repo}"
+                )
             }
         }
 
-        val trending = try {
-            val since = ISO_DATE_UTC.format(Instant.now().minus(7, ChronoUnit.DAYS))
-            val res = cached("trending:all-apps:$since", ttlMs = 5 * 60 * 1000L) {
+        val anyGitHub = ghResults.firstOrNull { it != null }
+        if (anyGitHub != null) return@guarded anyGitHub
+
+        if (lastError != null) throw lastError!!
+        null
+    }
+
+    /**
+     * Loads real trending apps independently using a valid GitHub Search query
+     * (within GitHub's 5-boolean-operator limit to avoid HTTP 422).
+     * Throws honest AppException (RateLimit / Network / Generic) on failure.
+     */
+    suspend fun getTrendingRepos(forceRefresh: Boolean = false): List<RepoCard> = guarded {
+        val since = ISO_DATE_UTC.format(Instant.now().minus(7, ChronoUnit.DAYS))
+        val primaryQuery = "topic:android-app pushed:>$since"
+        val res = withTimeout(12_000L) {
+            cached(
+                key = "trending:android-app:$since",
+                ttlMs = 5 * 60 * 1000L,
+                forceRefresh = forceRefresh
+            ) {
                 api.searchRepos(
-                    query = "(topic:android OR topic:android-app OR topic:apk OR topic:flutter OR topic:react-native OR topic:desktop-app) pushed:>$since",
+                    query = primaryQuery,
                     sort = "stars",
                     order = "desc",
                     perPage = 16,
                     page = 1
                 )
             }
-            res.items.map { normalize(it) }
-        } catch (_: Exception) {
-            emptyList()
+        }
+        if (res.items.isNotEmpty()) {
+            return@guarded res.items.map { normalize(it) }
         }
 
-        DiscoverData(featured = featured, trending = trending)
+        // Secondary fallback query if no items matched the 7-day window.
+        val fallback = withTimeout(12_000L) {
+            cached(
+                key = "trending:android:fallback",
+                ttlMs = 5 * 60 * 1000L,
+                forceRefresh = forceRefresh
+            ) {
+                api.searchRepos(
+                    query = "topic:android",
+                    sort = "stars",
+                    order = "desc",
+                    perPage = 16,
+                    page = 1
+                )
+            }
+        }
+        fallback.items.map { normalize(it) }
+    }
+
+    /** Home combined helper (parallel & non-blocking across sources). */
+    suspend fun getDiscover(forceRefresh: Boolean = false): DiscoverData = guarded {
+        coroutineScope {
+            val featuredDef = async {
+                try {
+                    getFeaturedApp(forceRefresh = forceRefresh)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            val trendingDef = async {
+                try {
+                    getTrendingRepos(forceRefresh = forceRefresh)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            DiscoverData(featured = featuredDef.await(), trending = trendingDef.await())
+        }
     }
 
     /**
@@ -596,6 +746,8 @@ class AppRepository(
                 )
             }
             res.items.map { normalize(it) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             val mapped = mapError(e)
             if (mapped is AppException.RateLimit) {
@@ -676,6 +828,8 @@ class AppRepository(
                 ) {
                     api.searchRepos(query = q, sort = "updated", order = "desc", perPage = 25, page = 1)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (mapError(e) is AppException.RateLimit) throw AppException.RateLimit()
                 continue
@@ -737,6 +891,8 @@ class AppRepository(
 
         val releases = try {
             cached("releases:$owner/$repo:20") { api.getReleases(owner, repo, perPage = 20) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             emptyList()
         }.map { r ->
@@ -764,6 +920,8 @@ class AppRepository(
 
         val readme = try {
             cached("readme:$owner/$repo") { api.getReadme(owner, repo).string() }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }

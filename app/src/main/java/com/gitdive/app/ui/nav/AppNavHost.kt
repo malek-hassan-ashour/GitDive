@@ -9,9 +9,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -55,7 +58,8 @@ fun GitDiveApp(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val downloads by container.downloads.records.collectAsState(initial = emptyList())
+    val downloads by container.downloads.records.collectAsStateWithLifecycle(initialValue = emptyList())
+    var homeScrollToTopSignal by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(openDownloadsSignal) {
         if (openDownloadsSignal > 0) {
@@ -87,10 +91,28 @@ fun GitDiveApp(
                     selectedIndex = selectedIndex,
                     activeDownloadCount = activeDownloadCount,
                     hasVerifiedDownloads = hasVerifiedDownloads,
-                    onSelectHome = { navController.navigateTop(Routes.HOME) },
-                    onSelectDiscover = { navController.navigateTop(Routes.discover(null)) },
-                    onSelectDownloads = { navController.navigateTop(Routes.DOWNLOADS) },
-                    onSelectLibrary = { navController.navigateTop(Routes.LIBRARY) }
+                    onSelectHome = {
+                        if (navController.currentDestination?.route == Routes.HOME) {
+                            homeScrollToTopSignal++
+                        } else {
+                            navController.navigateHome()
+                        }
+                    },
+                    onSelectDiscover = {
+                        if (navController.currentDestination?.route?.startsWith("discover") != true) {
+                            navController.navigateTop(Routes.discover(null))
+                        }
+                    },
+                    onSelectDownloads = {
+                        if (navController.currentDestination?.route != Routes.DOWNLOADS) {
+                            navController.navigateTop(Routes.DOWNLOADS)
+                        }
+                    },
+                    onSelectLibrary = {
+                        if (navController.currentDestination?.route != Routes.LIBRARY) {
+                            navController.navigateTop(Routes.LIBRARY)
+                        }
+                    }
                 )
             }
         }
@@ -107,10 +129,11 @@ fun GitDiveApp(
             composable(Routes.HOME) {
                 HomeScreen(
                     container = container,
-                    onOpenSearch = { navController.navigate(Routes.SEARCH) },
-                    onOpenDiscover = { cat -> navController.navigate(Routes.discover(cat)) },
-                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                    onOpenRepo = { owner, name -> navController.navigate(Routes.repo(owner, name)) }
+                    scrollToTopSignal = homeScrollToTopSignal,
+                    onOpenSearch = { navController.navigateSingle(Routes.SEARCH) },
+                    onOpenDiscover = { cat -> navController.navigateSingle(Routes.discover(cat)) },
+                    onOpenSettings = { navController.navigateSingle(Routes.SETTINGS) },
+                    onOpenRepo = { owner, name -> navController.navigateSingle(Routes.repo(owner, name)) }
                 )
             }
 
@@ -125,7 +148,7 @@ fun GitDiveApp(
                 DiscoverScreen(
                     container = container,
                     initialCategory = cat?.takeIf { it.isNotBlank() },
-                    onOpenRepo = { owner, name -> navController.navigate(Routes.repo(owner, name)) }
+                    onOpenRepo = { owner, name -> navController.navigateSingle(Routes.repo(owner, name)) }
                 )
             }
 
@@ -140,7 +163,8 @@ fun GitDiveApp(
             ) {
                 SearchScreen(
                     container = container,
-                    onOpenRepo = { owner, name -> navController.navigate(Routes.repo(owner, name)) }
+                    onBack = { navController.popBackStack() },
+                    onOpenRepo = { owner, name -> navController.navigateSingle(Routes.repo(owner, name)) }
                 )
             }
 
@@ -151,8 +175,8 @@ fun GitDiveApp(
             composable(Routes.LIBRARY) {
                 LibraryScreen(
                     container = container,
-                    onOpenDiscover = { navController.navigate(Routes.discover(null)) },
-                    onOpenRepo = { owner, name -> navController.navigate(Routes.repo(owner, name)) }
+                    onOpenDiscover = { navController.navigateTop(Routes.discover(null)) },
+                    onOpenRepo = { owner, name -> navController.navigateSingle(Routes.repo(owner, name)) }
                 )
             }
 
@@ -194,6 +218,22 @@ fun GitDiveApp(
                 )
             }
         }
+    }
+}
+
+internal fun NavHostController.navigateHome() {
+    val popped = popBackStack(Routes.HOME, inclusive = false)
+    if (!popped) {
+        navigate(Routes.HOME) {
+            popUpTo(graph.findStartDestination().id) { inclusive = false }
+            launchSingleTop = true
+        }
+    }
+}
+
+internal fun NavHostController.navigateSingle(route: String) {
+    navigate(route) {
+        launchSingleTop = true
     }
 }
 

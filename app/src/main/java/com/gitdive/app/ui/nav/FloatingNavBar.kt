@@ -53,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -108,6 +109,11 @@ fun GitDiveFloatingNavBar(
     val dark = LocalIsDarkTheme.current
     val haptics = LocalHapticFeedback.current
 
+    val currentOnSelectHome by rememberUpdatedState(onSelectHome)
+    val currentOnSelectDiscover by rememberUpdatedState(onSelectDiscover)
+    val currentOnSelectDownloads by rememberUpdatedState(onSelectDownloads)
+    val currentOnSelectLibrary by rememberUpdatedState(onSelectLibrary)
+
     val items = remember(
         strings,
         activeDownloadCount,
@@ -121,7 +127,7 @@ fun GitDiveFloatingNavBar(
                 selectedIcon = Icons.Rounded.Home,
                 unselectedIcon = Icons.Outlined.Home,
                 testTag = "nav_home",
-                onClick = onSelectHome
+                onClick = { currentOnSelectHome() }
             ),
             NavDockItem(
                 key = "discover",
@@ -129,7 +135,7 @@ fun GitDiveFloatingNavBar(
                 selectedIcon = Icons.Rounded.Explore,
                 unselectedIcon = Icons.Outlined.Explore,
                 testTag = "nav_discover",
-                onClick = onSelectDiscover
+                onClick = { currentOnSelectDiscover() }
             ),
             NavDockItem(
                 key = "downloads",
@@ -139,7 +145,7 @@ fun GitDiveFloatingNavBar(
                 badgeCount = activeDownloadCount,
                 showDotBadge = activeDownloadCount == 0 && hasVerifiedDownloads && selectedIndex != 2,
                 testTag = "nav_downloads",
-                onClick = onSelectDownloads
+                onClick = { currentOnSelectDownloads() }
             ),
             NavDockItem(
                 key = "library",
@@ -147,7 +153,7 @@ fun GitDiveFloatingNavBar(
                 selectedIcon = Icons.Rounded.Bookmarks,
                 unselectedIcon = Icons.Outlined.Bookmarks,
                 testTag = "nav_library",
-                onClick = onSelectLibrary
+                onClick = { currentOnSelectLibrary() }
             )
         )
     }

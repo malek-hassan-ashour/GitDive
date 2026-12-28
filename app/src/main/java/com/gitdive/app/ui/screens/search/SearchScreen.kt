@@ -49,6 +49,7 @@ import com.gitdive.app.AppContainer
 import com.gitdive.app.data.model.RepoCard
 import com.gitdive.app.ui.LocalAppStrings
 import com.gitdive.app.ui.components.AppCard
+import com.gitdive.app.ui.components.BackButton
 import com.gitdive.app.ui.components.EmptyState
 import com.gitdive.app.ui.components.ErrorBox
 import com.gitdive.app.ui.components.LoadingBox
@@ -60,6 +61,7 @@ import com.gitdive.app.ui.components.vmFactory
 @Composable
 fun SearchScreen(
     container: AppContainer,
+    onBack: () -> Unit = {},
     onOpenRepo: (String, String) -> Unit
 ) {
     val vm: SearchViewModel = viewModel(factory = vmFactory {
@@ -85,6 +87,7 @@ fun SearchScreen(
         loadingMore = loadingMore,
         total = total,
         focusRequester = focusRequester,
+        onBack = onBack,
         onQueryChange = { vm.setQuery(it) },
         onScopeChange = { vm.setScope(it) },
         onSortChange = { vm.setSortNewest(it) },
@@ -106,6 +109,7 @@ fun SearchScreenContent(
     total: Int,
     sortNewest: Boolean = true,
     focusRequester: FocusRequester? = null,
+    onBack: (() -> Unit)? = null,
     onQueryChange: (String) -> Unit,
     onScopeChange: (Boolean) -> Unit,
     onSortChange: (Boolean) -> Unit = {},
@@ -123,42 +127,51 @@ fun SearchScreenContent(
     ) {
         Surface(color = MaterialTheme.colorScheme.surface) {
             Column(modifier = Modifier.padding(top = 10.dp, bottom = 12.dp)) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    placeholder = { Text(strings.searchHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    },
-                    trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = { onQueryChange("") }) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = strings.clear,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(15.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                    ),
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-                        .testTag("search_input")
-                )
+                        .padding(start = if (onBack != null) 4.dp else 16.dp, end = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onBack != null) {
+                        BackButton(onBack = onBack)
+                    }
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        placeholder = { Text(strings.searchHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        trailingIcon = {
+                            if (query.isNotEmpty()) {
+                                IconButton(onClick = { onQueryChange("") }) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = strings.clear,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(15.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                            .testTag("search_input")
+                    )
+                }
 
                 Spacer(Modifier.height(10.dp))
 

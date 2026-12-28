@@ -22,9 +22,10 @@ val CATEGORIES: List<CategoryDef> = listOf(
         ar = "جميع التطبيقات",
         en = "All Apps",
         appsQueries = listOf(
-            "topic:android OR topic:android-app OR topic:apk OR topic:flutter OR topic:react-native OR topic:desktop-app"
+            "topic:android-app OR topic:android OR topic:flutter",
+            "topic:react-native OR topic:desktop-app"
         ),
-        projectsQueries = listOf("app OR software OR tool")
+        projectsQueries = listOf("topic:open-source OR topic:app")
     ),
     CategoryDef(
         slug = "android",

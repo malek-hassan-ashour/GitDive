@@ -14,9 +14,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -47,22 +47,7 @@ class MainActivity : ComponentActivity() {
         val container = (application as GitDiveApplication).container
 
         setContent {
-            val settings by container.settings.settings.collectAsState(initial = null)
-            val current = settings
-
-            if (current == null) {
-                GitDiveTheme(mode = ThemeMode.SYSTEM) {
-                    Surface(
-                        modifier = Modifier.fillMaxSize(),
-                        color = MaterialTheme.colorScheme.background
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                    }
-                }
-                return@setContent
-            }
+            val current by container.settings.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
 
             RootContent(
                 container = container,

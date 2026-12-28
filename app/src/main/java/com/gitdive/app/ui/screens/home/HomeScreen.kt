@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
@@ -39,9 +40,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,6 +69,7 @@ import com.gitdive.app.ui.LocalAppStrings
 import com.gitdive.app.ui.components.AppCard
 import com.gitdive.app.ui.components.Avatar
 import com.gitdive.app.ui.components.CategoryTile
+import com.gitdive.app.ui.components.EmptyState
 import com.gitdive.app.ui.components.ErrorBox
 import com.gitdive.app.ui.components.GitDiveLogo
 import com.gitdive.app.ui.components.LoadingBox
@@ -95,14 +98,15 @@ import kotlinx.coroutines.launch
 @Composable
 fun HomeScreen(
     container: AppContainer,
+    scrollToTopSignal: Int = 0,
     onOpenSearch: () -> Unit,
     onOpenDiscover: (String?) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenRepo: (String, String) -> Unit
 ) {
     val vm: HomeViewModel = viewModel(factory = vmFactory { HomeViewModel(container.repository) })
-    val featured by vm.featured.collectAsState()
-    val trending by vm.trending.collectAsState()
+    val featured by vm.featured.collectAsStateWithLifecycle()
+    val trending by vm.trending.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val strings = LocalAppStrings.current
@@ -110,11 +114,14 @@ fun HomeScreen(
     HomeScreenContent(
         featured = featured,
         trending = trending,
+        scrollToTopSignal = scrollToTopSignal,
         onOpenSearch = onOpenSearch,
         onOpenDiscover = onOpenDiscover,
         onOpenSettings = onOpenSettings,
         onOpenRepo = onOpenRepo,
-        onRetry = { vm.refresh() },
+        onRetry = { vm.refresh(forceRefresh = true) },
+        onRetryFeatured = { vm.retryFeatured() },
+        onRetryTrending = { vm.retryTrending() },
         onDownloadFeatured = { card ->
             val apk = card.release?.apk ?: return@HomeScreenContent
             scope.launch {
@@ -139,21 +146,31 @@ fun HomeScreen(
 fun HomeScreenContent(
     featured: UiState<RepoCard?>,
     trending: UiState<List<RepoCard>>,
+    scrollToTopSignal: Int = 0,
     onOpenSearch: () -> Unit,
     onOpenDiscover: (String?) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenRepo: (String, String) -> Unit,
     onRetry: () -> Unit,
+    onRetryFeatured: () -> Unit = onRetry,
+    onRetryTrending: () -> Unit = onRetry,
     onDownloadFeatured: (RepoCard) -> Unit
 ) {
+    val scrollState = rememberScrollState()
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0) {
+            scrollState.animateScrollTo(0)
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(bottom = 20.dp)
             .testTag("home_screen")
     ) {
-        HomeHeader(onOpenSettings = onOpenSettings)
+        HomeHeader(onRefresh = onRetry, onOpenSettings = onOpenSettings)
         SearchBarRow(onOpenSearch = onOpenSearch, onOpenDiscover = { onOpenDiscover(null) })
         Spacer(Modifier.height(16.dp))
         HeroBanner(onCta = { onOpenDiscover(null) })
@@ -163,14 +180,14 @@ fun HomeScreenContent(
         SuggestedSection(
             state = featured,
             onOpenRepo = onOpenRepo,
-            onRetry = onRetry,
+            onRetry = onRetryFeatured,
             onDownload = onDownloadFeatured
         )
         Spacer(Modifier.height(12.dp))
         TrendingSection(
             state = trending,
             onOpenRepo = onOpenRepo,
-            onRetry = onRetry
+            onRetry = onRetryTrending
         )
         Spacer(Modifier.height(18.dp))
         SecurityBanner()
@@ -178,7 +195,10 @@ fun HomeScreenContent(
 }
 
 @Composable
-private fun HomeHeader(onOpenSettings: () -> Unit) {
+private fun HomeHeader(
+    onRefresh: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
     val strings = LocalAppStrings.current
     Row(
         modifier = Modifier
@@ -206,22 +226,42 @@ private fun HomeHeader(onOpenSettings: () -> Unit) {
                 )
             }
         }
-        Surface(
-            modifier = Modifier
-                .size(48.dp)
-                .testTag("open_settings_button"),
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = appCardBorder(),
-            onClick = onOpenSettings
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = strings.settings,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(21.dp)
-                )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("home_refresh_button"),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = appCardBorder(),
+                onClick = onRefresh
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = strings.refresh,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+            }
+            Surface(
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("open_settings_button"),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = appCardBorder(),
+                onClick = onOpenSettings
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = strings.settings,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
             }
         }
     }
@@ -673,15 +713,27 @@ private fun TrendingSection(
     )
 
     when (state) {
-        is UiState.Loading -> LoadingBox()
-        is UiState.Error -> ErrorBox(error = state.error, onRetry = onRetry)
+        is UiState.Loading -> LoadingBox(Modifier.testTag("trending_loading"))
+        is UiState.Error -> ErrorBox(
+            error = state.error,
+            onRetry = onRetry,
+            modifier = Modifier.testTag("trending_error")
+        )
         is UiState.Success -> {
             if (state.data.isEmpty()) {
-                ErrorBox(error = AppException.Generic(), onRetry = onRetry)
+                EmptyState(
+                    icon = Icons.Rounded.LocalFireDepartment,
+                    title = strings.emptyTrendingTitle,
+                    body = strings.emptyTrendingBody,
+                    ctaLabel = strings.actionRetry,
+                    onCta = onRetry,
+                    modifier = Modifier.testTag("trending_empty")
+                )
             } else {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.testTag("trending_list")
                 ) {
                     itemsIndexed(state.data, key = { _, card -> card.id }) { index, card ->
                         TrendingCard(
