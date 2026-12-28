@@ -16,6 +16,11 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
+# Room entities / database
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class *
+-dontwarn androidx.room.paging.**
+
 # Markwon
 -keep class io.noties.markwon.** { *; }
 -dontwarn io.noties.markwon.**
