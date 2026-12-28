@@ -35,7 +35,7 @@ F-Droid only shows what F-Droid builds, and GitHub only shows what people alread
 
 | | |
 | :-- | :-- |
-| **Discover** | Hero and search entry, category grid, Suggested and Trending this week, an honest privacy card, and a fresh-window feed |
+| **Discover** | Hero and search entry, category grid, Suggested and Trending this week, a refresh button that reloads both, an honest privacy card, and a fresh-window feed |
 | **Fresh Discover** | Time-window explorer backed by GitHub qualifiers: last hour, today, this week, new releases, recently updated, with an honest empty state when a query is rate limited |
 | **Search** | Free-text search with `Apps` / `Projects` / `All` scope, sorted by newest or best match, merging GitHub and F-Droid results with a source badge on every card |
 | **Details** | Full repository metadata, release history with assets and sizes, README rendering, license, and an F-Droid card with version, size, SHA-256 and a direct download |
@@ -146,7 +146,7 @@ app/src/main/java/com/gitdive/app/
 │   └── theme/      colours, accents, typography
 └── util/           formatting helpers
 
-app/src/test/java/com/gitdive/app/   repository, verifier, database and Compose screen tests
+app/src/test/java/com/gitdive/app/   repository, verifier, database, startup, Home loading and Compose screen tests
 ```
 
 ## Privacy and security: no tracking, verified APKs
