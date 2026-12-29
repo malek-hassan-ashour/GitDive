@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitDive — search GitHub Releases and F-Droid for open-source Android apps</title>
+<meta name="description" content="GitDive is an open-source store for open-source Android apps. Search GitHub Releases and F-Droid in one native app, verify every APK before it touches your phone, and find small repositories that star counts never show. Free, no account, no tracking.">
+<link rel="canonical" href="https://malek-hassan-ashour.github.io/GitDive/">
+<meta name="theme-color" content="#06122E">
+<meta name="author" content="Malek Hassan Ashour">
+<meta name="robots" content="index,follow">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="GitDive">
+<meta property="og:title" content="GitDive — an open-source store for open-source Android apps">
+<meta property="og:description" content="Search GitHub Releases and F-Droid in one native Android app. Every APK is checked by SHA-256, package ID and signing certificate before install. No account, no tracking.">
+<meta property="og:url" content="https://malek-hassan-ashour.github.io/GitDive/">
+<meta property="og:image" content="https://malek-hassan-ashour.github.io/GitDive/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="GitDive app icon and name on a navy background">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="GitDive — an open-source store for open-source Android apps">
+<meta name="twitter:description" content="Search GitHub Releases and F-Droid in one native Android app. Every APK is checked before install. No account, no tracking.">
+<meta name="twitter:image" content="https://malek-hassan-ashour.github.io/GitDive/og.png">
+<link rel="icon" href="app-icon.png" type="image/png">
+<link rel="apple-touch-icon" href="app-icon.png">
+<style>
+:root{
+  --navy:#0B1E4B;
+  --navy-deep:#06122E;
+  --navy-soft:#122a5e;
+  --blue:#2563EB;
+  --blue-bright:#4C86FF;
+  --line:rgba(255,255,255,.12);
+  --text:#EAF0FB;
+  --muted:#A7B5D1;
+  --card:rgba(255,255,255,.045);
+  --radius:18px;
+  --max:1120px;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+body{
+  margin:0;
+  background:
+    radial-gradient(900px 520px at 82% -8%, rgba(37,99,235,.38), transparent 62%),
+    radial-gradient(700px 420px at 8% 4%, rgba(76,134,255,.16), transparent 60%),
+    var(--navy-deep);
+  color:var(--text);
+  font-family:"Inter","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  font-size:17px;
+  line-height:1.6;
+  -webkit-font-smoothing:antialiased;
+}
+img{max-width:100%;display:block}
+a{color:var(--blue-bright);text-decoration:none}
+a:hover{text-decoration:underline}
+.wrap{max-width:var(--max);margin:0 auto;padding:0 22px}
+.skip{position:absolute;left:-9999px}
+.skip:focus{left:16px;top:12px;background:#fff;color:var(--navy);padding:8px 14px;border-radius:10px;z-index:99}
+
+/* header */
+header.site{position:sticky;top:0;z-index:40;backdrop-filter:blur(14px);background:rgba(6,18,46,.72);border-bottom:1px solid var(--line)}
+.nav{display:flex;align-items:center;gap:18px;min-height:64px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.2px;color:var(--text);font-size:18px}
+.brand img{width:30px;height:30px;border-radius:8px}
+.nav nav{margin-left:auto;display:flex;align-items:center;gap:22px;font-size:15px}
+.nav nav a{color:var(--muted)}
+.nav nav a:hover{color:var(--text);text-decoration:none}
+.nav .gh{display:inline-flex;align-items:center;gap:8px;color:var(--text);border:1px solid var(--line);padding:7px 13px;border-radius:999px}
+@media(max-width:760px){.nav nav{gap:14px;font-size:14px}.nav nav .hide-sm{display:none}}
+
+/* hero */
+.hero{padding:64px 0 40px}
+.hero-grid{display:grid;gap:44px;align-items:center}
+@media(min-width:940px){.hero-grid{grid-template-columns:1.08fr .92fr;gap:56px}}
+.eyebrow{display:inline-flex;align-items:center;gap:9px;font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--blue-bright);border:1px solid rgba(76,134,255,.35);background:rgba(37,99,235,.12);padding:6px 12px;border-radius:999px}
+h1{font-size:clamp(34px,6vw,58px);line-height:1.08;letter-spacing:-.02em;margin:20px 0 0}
+h1 .hl{color:var(--blue-bright)}
+h1 .nb{white-space:nowrap}
+.lede{font-size:clamp(17px,2.2vw,20px);color:var(--muted);max-width:34em;margin:18px 0 0}
+.actions{display:flex;flex-wrap:wrap;gap:12px;margin:28px 0 0}
+.btn{display:inline-flex;align-items:center;gap:10px;font-weight:600;font-size:16px;padding:13px 22px;border-radius:12px;border:1px solid transparent;transition:transform .12s ease,background .12s ease}
+.btn:hover{text-decoration:none;transform:translateY(-1px)}
+.btn-primary{background:var(--blue);color:#fff;box-shadow:0 10px 26px rgba(37,99,235,.35)}
+.btn-primary:hover{background:#1e56d6}
+.btn-ghost{border-color:var(--line);color:var(--text);background:rgba(255,255,255,.03)}
+.meta{display:flex;flex-wrap:wrap;gap:8px 18px;margin:18px 0 0;font-size:14px;color:var(--muted)}
+.meta span{display:inline-flex;align-items:center;gap:7px}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--blue-bright);display:inline-block}
+
+/* phone preview */
+.preview{position:relative;display:flex;justify-content:center}
+.preview::after{content:"";position:absolute;inset:auto 8% -18px 8%;height:60px;background:radial-gradient(closest-side,rgba(37,99,235,.55),transparent);filter:blur(18px);z-index:0}
+.phone{position:relative;z-index:1;width:min(320px,100%);border-radius:34px;padding:12px;background:linear-gradient(180deg,#1b2f60,#0d1c3e);border:1px solid rgba(255,255,255,.16);box-shadow:0 30px 60px rgba(0,0,0,.45)}
+.screen{background:#F6F8FC;border-radius:26px;overflow:hidden;color:#0B1E4B;font-size:13px}
+.statusbar{display:flex;justify-content:space-between;padding:10px 16px 4px;font-size:11px;color:#5A6B8C}
+.appbar{padding:6px 16px 12px}
+.appbar h2{margin:0;font-size:20px;letter-spacing:-.01em;color:#0B1E4B}
+.appbar p{margin:2px 0 10px;font-size:11px;color:#6B7C9B}
+.searchbox{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #DDE4F0;border-radius:12px;padding:9px 11px;font-size:12px;color:#8391AD}
+.chips{display:flex;gap:6px;margin:10px 0 0}
+.chip{font-size:11px;padding:4px 10px;border-radius:999px;background:#fff;border:1px solid #DDE4F0;color:#54658A}
+.chip.on{background:#2563EB;border-color:#2563EB;color:#fff}
+.card{background:#fff;border:1px solid #E4EAF4;border-radius:14px;padding:10px 11px;margin:10px 16px 0;display:flex;gap:10px}
+.icon{width:38px;height:38px;border-radius:10px;flex:0 0 38px;background:linear-gradient(150deg,#2563EB,#0B1E4B);position:relative}
+.icon::after{content:"";position:absolute;inset:9px;border-radius:6px;background:rgba(255,255,255,.85);clip-path:polygon(0 0,100% 25%,100% 75%,0 100%)}
+.card .t{min-width:0}
+.card .n{font-weight:600;font-size:12.5px;color:#0B1E4B;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .r{font-size:10.5px;color:#7C8AA6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .b{display:flex;gap:6px;margin-top:6px;font-size:10px;color:#54658A}
+.tag{background:#EEF3FD;border-radius:6px;padding:2px 6px}
+.tag.blue{background:#E3EDFF;color:#1D4ED8}
+.tabbar{display:flex;justify-content:space-around;padding:10px 8px 14px;margin-top:12px;border-top:1px solid #E4EAF4;font-size:9.5px;color:#8391AD}
+.tabbar b{display:block;font-size:13px;line-height:1;margin-bottom:3px;color:#B9C4D8}
+.tabbar .act b,.tabbar .act{color:#2563EB}
+.caption{text-align:center;font-size:12.5px;color:var(--muted);margin:14px 0 0}
+
+/* sections */
+section{padding:56px 0}
+h2.sec{font-size:clamp(24px,3.6vw,34px);line-height:1.2;letter-spacing:-.015em;margin:0 0 10px}
+.sec-sub{color:var(--muted);max-width:44em;margin:0 0 30px}
+.grid{display:grid;gap:16px}
+@media(min-width:700px){.grid.two{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:960px){.grid.three{grid-template-columns:repeat(3,1fr)}}
+.card-lg{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:22px}
+.card-lg h3{margin:0 0 8px;font-size:17px}
+.card-lg p{margin:0;color:var(--muted);font-size:15px}
+.card-lg .num{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px;color:var(--blue-bright);letter-spacing:.12em}
+.steps{counter-reset:s;display:grid;gap:14px}
+@media(min-width:760px){.steps{grid-template-columns:repeat(2,1fr)}}
+.step{display:flex;gap:14px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.step .k{flex:0 0 28px;height:28px;border-radius:8px;background:rgba(37,99,235,.22);color:#CFE0FF;display:grid;place-items:center;font-size:13px;font-weight:700}
+.step p{margin:0;font-size:15px;color:var(--muted)}
+.step strong{color:var(--text);font-weight:600}
+
+/* release */
+.release{background:linear-gradient(160deg,rgba(37,99,235,.18),rgba(11,30,75,.4));border:1px solid rgba(76,134,255,.32);border-radius:22px;padding:26px}
+.release-top{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between}
+.release h3{margin:0;font-size:20px}
+.release .tagline{color:var(--muted);margin:6px 0 0;font-size:15px}
+.release-facts{display:flex;flex-wrap:wrap;gap:10px 26px;margin:18px 0 0;padding:0;list-style:none;font-size:14px;color:var(--muted)}
+.release-facts b{color:var(--text);font-weight:600}
+
+/* arabic */
+.ar{direction:rtl;text-align:right;font-family:"Cairo","Segoe UI",Tahoma,system-ui,sans-serif}
+.ar h2.sec{margin-bottom:12px}
+.ar p{color:var(--muted);font-size:16px;margin:0 0 12px}
+.ar ul{margin:0;padding-inline-start:20px;color:var(--muted);font-size:15px}
+.ar li{margin:0 0 7px}
+
+/* footer */
+footer.site{border-top:1px solid var(--line);padding:34px 0 46px;font-size:14px;color:var(--muted)}
+.foot{display:flex;flex-wrap:wrap;gap:14px 26px;align-items:center;justify-content:space-between}
+.foot-links{display:flex;flex-wrap:wrap;gap:18px}
+.foot a{color:var(--muted)}
+.foot a:hover{color:var(--text)}
+
+</style>
+<!-- Google Search Console: paste the verification meta tag here when the property is created.
+     Placeholder marker: GSC-VERIFICATION-META -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "GitDive",
+  "applicationCategory": "UtilitiesApplication",
+  "applicationSubCategory": "App store",
+  "operatingSystem": "Android 7.0 and newer",
+  "softwareVersion": "1.0.1",
+  "url": "https://malek-hassan-ashour.github.io/GitDive/",
+  "downloadUrl": "https://github.com/malek-hassan-ashour/GitDive/releases/latest",
+  "codeRepository": "https://github.com/malek-hassan-ashour/GitDive",
+  "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+  "author": {"@type": "Person", "name": "Malek Hassan Ashour", "url": "https://github.com/malek-hassan-ashour"},
+  "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+  "description": "An open-source store for open-source Android apps: search GitHub Releases and F-Droid, verify APKs before download, and keep a local library. No account, no tracking."
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site">
+  <div class="wrap nav">
+    <a class="brand" href="./"><img src="app-icon.png" alt="" width="30" height="30">GitDive</a>
+    <nav>
+      <a href="#features" class="hide-sm">Features</a>
+      <a href="#verify" class="hide-sm">Verification</a>
+      <a href="#install">Install</a>
+      <a class="gh" href="https://github.com/malek-hassan-ashour/GitDive" rel="noopener">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+  <div class="wrap hero">
+    <div class="hero-grid">
+      <div>
+        <span class="eyebrow">Android · Open source · GPL-3.0</span>
+        <h1>An <span class="nb">open-source</span> store for <span class="hl"><span class="nb">open-source</span> Android apps</span>.</h1>
+        <p class="lede">GitDive searches GitHub Releases and F-Droid from one native app, checks every APK before it touches your phone, and gives a repository with zero stars the same chance as a famous one.</p>
+        <div class="actions">
+          <a class="btn btn-primary" id="download" href="https://github.com/malek-hassan-ashour/GitDive/releases/latest" rel="noopener">
+            Download the APK
+          </a>
+          <a class="btn btn-ghost" href="https://github.com/malek-hassan-ashour/GitDive" rel="noopener">View source</a>
+        </div>
+        <p class="meta">
+          <span><i class="dot"></i>Android 7.0 and newer</span>
+          <span><i class="dot"></i><span id="meta-version">Latest release on GitHub</span></span>
+          <span><i class="dot"></i>No account, no tracking</span>
+        </p>
+      </div>
+
+      <div class="preview" aria-hidden="true">
+        <div class="phone">
+          <div class="screen">
+            <div class="statusbar"><span>9:41</span><span>4G &#9679;&#9679;&#9679;</span></div>
+            <div class="appbar">
+              <h2>Discover</h2>
+              <p>Fresh releases from GitHub and F-Droid</p>
+              <div class="searchbox">&#128269; Search apps, projects, owner/repo</div>
+              <div class="chips"><span class="chip on">Apps</span><span class="chip">Projects</span><span class="chip">Global</span></div>
+            </div>
+            <div class="card">
+              <div class="icon"></div>
+              <div class="t">
+                <div class="n">DROP Downloader</div>
+                <div class="r">malek-hassan-ashour/Drop</div>
+                <div class="b"><span class="tag blue">v1.1.1</span><span class="tag">APK 139 MB</span><span class="tag">Updated today</span></div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="icon"></div>
+              <div class="t">
+                <div class="n">GitDive</div>
+                <div class="r">malek-hassan-ashour/GitDive</div>
+                <div class="b"><span class="tag blue">v1.0.1</span><span class="tag">SHA-256 ok</span><span class="tag">Certificate ok</span></div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="icon"></div>
+              <div class="t">
+                <div class="n">Small repo, new release</div>
+                <div class="r">someone/FreshAndroidApp</div>
+                <div class="b"><span class="tag">New today</span><span class="tag">2 stars</span></div>
+              </div>
+            </div>
+            <div class="tabbar">
+              <span class="act"><b>&#8962;</b>Discover</span>
+              <span><b>&#9906;</b>Search</span>
+              <span><b>&#9734;</b>Library</span>
+              <span><b>&#9881;</b>Settings</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">Interface preview: the Discover feed, search scopes and result cards.</p>
+  </div>
+
+  <section id="features">
+    <div class="wrap">
+      <h2 class="sec">What GitDive does</h2>
+      <p class="sec-sub">Everything below ships in the current build. Apps and projects are kept apart, and ranking leans on release dates and update activity, not stars alone.</p>
+      <div class="grid three">
+        <div class="card-lg">
+          <p class="num">01</p>
+          <h3>Two sources, one search</h3>
+          <p>GitHub Releases and F-Droid are queried together. GitHub and F-Droid answers are rendered as each one arrives, so you are not waiting for both.</p>
+        </div>
+        <div class="card-lg">
+          <p class="num">02</p>
+          <h3>Apps and projects, separated</h3>
+          <p>An installable release and a source-only repository are different things. Switch between Apps, Projects or Global scope, and sort by newest, recently updated, recently released or stars.</p>
+        </div>
+        <div class="card-lg">
+          <p class="num">03</p>
+          <h3>Fresh Discover</h3>
+          <p>A feed built on real publication timestamps: the last hour, today, this week, new Android apps and recently updated repositories, with endless paging.</p>
+        </div>
+        <div class="card-lg">
+          <p class="num">04</p>
+          <h3>Checked downloads</h3>
+          <p>HTTPS only, every redirect validated against a trusted host list, staged in a <code>.part</code> file, then verified by SHA-256 and by APK package ID and signing certificate before install.</p>
+        </div>
+        <div class="card-lg">
+          <p class="num">05</p>
+          <h3>Details that matter</h3>
+          <p>Repository metadata, release history, assets with size and architecture, license and changelog, plus a direct download for the asset you pick.</p>
+        </div>
+        <div class="card-lg">
+          <p class="num">06</p>
+          <h3>A library on your device</h3>
+          <p>Favorites, followed repositories, custom collections, manual <code>owner/repo</code> entries and JSON export. Stored locally in Room, never on a server.</p>
+        </div>
+        <div class="card-lg">
+          <p class="num">07</p>
+          <h3>English and Arabic</h3>
+          <p>A full Arabic interface with right-to-left layout next to the English one, plus system, light and dark themes, four accent palettes and 90 to 120 percent text scaling.</p>
+        </div>
+        <div class="card-lg">
+          <p class="num">08</p>
+          <h3>Faster on the second look</h3>
+          <p>1.0.1 adds a two-layer cache, memory and database, that serves what it has and refreshes in the background, plus rate-limit aware retries.</p>
+        </div>
+        <div class="card-lg">
+          <p class="num">09</p>
+          <h3>Nothing to sign up for</h3>
+          <p>No account, no login, no analytics SDK, no cloud sync. The only network calls are the public GitHub and F-Droid APIs, and browsing works from the local cache offline.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="verify">
+    <div class="wrap">
+      <h2 class="sec">How a download is checked</h2>
+      <p class="sec-sub">Installing an APK from the open internet is the risky part of any app store. GitDive does these four checks before it hands a file to Android's installer.</p>
+      <div class="steps">
+        <div class="step"><span class="k">1</span><p><strong>HTTPS only.</strong> A plain HTTP link is refused, and the network security config pins the allowed hosts.</p></div>
+        <div class="step"><span class="k">2</span><p><strong>Host check on every hop.</strong> Each redirect is validated against official GitHub and F-Droid hosts, so a download cannot be steered to a stranger's server.</p></div>
+        <div class="step"><span class="k">3</span><p><strong>Staged and hashed.</strong> The file lands in a temporary <code>.part</code> file and its SHA-256 is compared with the one the release publishes.</p></div>
+        <div class="step"><span class="k">4</span><p><strong>Package and signature.</strong> The APK's package ID and signing certificate are inspected, then Android's own installer takes over. GitDive never installs anything silently and does not request the install-packages permission.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="release">
+    <div class="wrap">
+      <div class="release">
+        <div class="release-top">
+          <div>
+            <h3 id="rel-title">Latest release</h3>
+            <p class="tagline" id="rel-sub">Published on GitHub Releases and signed with the project's own key, so it installs over an earlier version.</p>
+          </div>
+          <a class="btn btn-primary" id="rel-download" href="https://github.com/malek-hassan-ashour/GitDive/releases/latest" rel="noopener">Download APK</a>
+        </div>
+        <ul class="release-facts">
+          <li>Version <b id="rel-version">1.0.1</b></li>
+          <li>Size <b id="rel-size">about 8 MB</b></li>
+          <li>Released <b id="rel-date">December 30, 2026</b></li>
+          <li>Downloads <b id="rel-count">on GitHub</b></li>
+          <li>Package <b>com.gitdive.app</b></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="install">
+    <div class="wrap">
+      <h2 class="sec">Install</h2>
+      <div class="steps">
+        <div class="step"><span class="k">1</span><p><strong>Download the APK</strong> from the button above. It opens the GitHub release asset.</p></div>
+        <div class="step"><span class="k">2</span><p><strong>Allow installs from this source</strong> when Android asks. That permission belongs to your browser or file manager, not to GitDive.</p></div>
+        <div class="step"><span class="k">3</span><p><strong>Open the file and confirm.</strong> Updates install over an earlier version because the signing key does not change.</p></div>
+        <div class="step"><span class="k">4</span><p><strong>No Play Store needed.</strong> GitDive is distributed as a universal APK from GitHub Releases, and the source builds with JDK 17 and the Android SDK.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="arabic">
+    <div class="wrap ar" lang="ar" dir="rtl">
+      <h2 class="sec">نظرة سريعة بالعربية</h2>
+      <p>GitDive متجر مفتوح المصدر لتطبيقات أندرويد مفتوحة المصدر. يبحث في إصدارات GitHub وفي F-Droid من تطبيق واحد، ويعرض النتائج أول ما تصل من المصدرين بالتوازي.</p>
+      <ul>
+        <li>يفصل بين التطبيقات القابلة للتثبيت والمستودعات التي فيها كود فقط، ويرتّب النتائج بحسب تاريخ الإصدار وحداثة التحديث، لا بعدد النجوم وحده.</li>
+        <li>كل ملف APK يمرّ بأربع خطوات قبل التثبيت: HTTPS فقط، وفحص كل تحويل مقابل قائمة مضيفين موثوقة، ثم مقارنة SHA-256، ثم فحص اسم الحزمة وشهادة التوقيع.</li>
+        <li>واجهة عربية كاملة من اليمين إلى اليسار، ووضع فاتح وداكن، وأربع لوحات ألوان، وتكبير للخط من 90 إلى 120 بالمئة.</li>
+        <li>مكتبتك ومفضّلاتك وسجل البحث تبقى على جهازك في قاعدة بيانات محلية. لا حساب، ولا تسجيل دخول، ولا تتبّع.</li>
+        <li>مجاني ومفتوح المصدر برخصة GPL-3.0، وأقل إصدار مدعوم هو Android 7.0.</li>
+      </ul>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site">
+  <div class="wrap foot">
+    <div>
+      <strong>GitDive</strong> · built by Malek Hassan Ashour · Kotlin and Jetpack Compose
+    </div>
+    <div class="foot-links">
+      <a href="https://github.com/malek-hassan-ashour/GitDive" rel="noopener">Source</a>
+      <a href="https://github.com/malek-hassan-ashour/GitDive/releases" rel="noopener">Releases</a>
+      <a href="https://github.com/malek-hassan-ashour/GitDive/blob/main/LICENSE" rel="noopener">GPL-3.0 license</a>
+      <a href="https://github.com/malek-hassan-ashour/GitDive/blob/main/SECURITY.md" rel="noopener">Security</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var api = "https://api.github.com/repos/malek-hassan-ashour/GitDive/releases/latest";
+  var fallback = "https://github.com/malek-hassan-ashour/GitDive/releases/latest";
+  function fmtSize(b) { return b ? (Math.round(b / 1048576 * 10) / 10) + " MB" : ""; }
+  function fmtDate(s) {
+    if (!s) return "";
+    try { return new Date(s).toLocaleDateString("en-GB", { year: "numeric", month: "long", day: "numeric" }); } catch (e) { return ""; }
+  }
+  fetch(api, { headers: { Accept: "application/vnd.github+json" } })
+    .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+    .then(function (rel) {
+      var assets = rel.assets || [];
+      var apk = null;
+      for (var i = 0; i < assets.length; i++) {
+        if (/\.apk$/i.test(assets[i].name)) { apk = assets[i]; break; }
+      }
+      var dl = apk ? apk.browser_download_url : rel.html_url || fallback;
+      document.getElementById("download").href = dl;
+      document.getElementById("rel-download").href = dl;
+      document.getElementById("rel-title").textContent = (rel.name || rel.tag_name || "Latest release");
+      document.getElementById("rel-version").textContent = rel.tag_name || "";
+      document.getElementById("meta-version").textContent = rel.tag_name ? ("Version " + rel.tag_name) : "Latest release on GitHub";
+      if (apk) document.getElementById("rel-size").textContent = fmtSize(apk.size);
+      var d = fmtDate(rel.published_at);
+      if (d) document.getElementById("rel-date").textContent = d;
+      var total = 0;
+      for (var j = 0; j < assets.length; j++) total += assets[j].download_count || 0;
+      if (total > 0) document.getElementById("rel-count").textContent = total.toLocaleString("en-GB");
+      document.getElementById("rel-sub").textContent = "Signed with the project's own key, so it installs over an earlier version. Details and checksums are on the release page.";
+    })
+    .catch(function () { /* keep the static fallback links */ });
+})();
+</script>
+</body>
+</html>
