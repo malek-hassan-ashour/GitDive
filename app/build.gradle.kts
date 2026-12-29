@@ -141,3 +141,12 @@ dependencies {
     testImplementation(libs.compose.ui.test.junit4)
 }
 
+
+// Each Robolectric test class gets its own JVM. The Robolectric + Compose test setup leaves
+// background coroutines that can fail while the environment is being torn down; without this,
+// such a failure is collected by kotlinx-coroutines-test and fails the first test that starts a
+// coroutine scope in the next class (StartupAndHomeTest.homeScreen_...). Isolating the classes
+// keeps one class's teardown noise out of another's results.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    forkEvery = 1
+}

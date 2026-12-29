@@ -293,10 +293,13 @@ class StartupAndHomeTest {
         val err = vm.trending.value as UiState.Error
         assertTrue(err.error is AppException.RateLimit)
 
-        // Retry after API recovers
+        // Retry after API recovers. retryTrending() only launches the reload, so the state is
+        // still the previous Error when this line returns: wait for the state to leave both that
+        // value and Loading before reading it, otherwise the cast below sees Error.
+        val previous = vm.trending.value
         vm.retryTrending()
         withTimeout(5_000L) {
-            while (vm.trending.value is UiState.Loading) delay(25)
+            while (vm.trending.value === previous || vm.trending.value is UiState.Loading) delay(25)
         }
         val ok = vm.trending.value as UiState.Success
         assertEquals(1, ok.data.size)
@@ -323,6 +326,11 @@ class StartupAndHomeTest {
     }
 
     @Test
+    // The default Robolectric application is GitDiveApplication, whose AppContainer starts
+    // background IO (DataStore collection, library migration). Those coroutines outlive this
+    // short UI test and their failures surface as an uncaught exception in this test's scope, so
+    // this test runs on a plain Application: it only renders HomeScreenContent.
+    @Config(application = android.app.Application::class)
     fun homeScreen_rendersLoadingEmptyAndErrorStatesWithRetry() {
         var retried = false
         composeRule.setContent {
