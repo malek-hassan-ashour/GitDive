@@ -47,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +55,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.gitdive.app.R
 import com.gitdive.app.data.findCategory
 import com.gitdive.app.data.local.AppLanguage
@@ -391,7 +396,18 @@ fun StateBadge(state: ContentState) {
 
 @Composable
 fun Avatar(url: String, size: Int, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape((size / 4.2f).dp)
+    val shape = remember(size) { RoundedCornerShape((size / 4.2f).dp) }
+    val context = LocalContext.current
+    val sizePx = with(LocalDensity.current) { size.dp.roundToPx() }.coerceAtLeast(32)
+    val request = remember(url, sizePx) {
+        if (url.isBlank()) null
+        else ImageRequest.Builder(context)
+            .data(url)
+            .size(sizePx)
+            .precision(Precision.INEXACT)
+            .crossfade(100)
+            .build()
+    }
     Box(
         modifier = modifier
             .size(size.dp)
@@ -399,12 +415,14 @@ fun Avatar(url: String, size: Int, modifier: Modifier = Modifier) {
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), shape)
     ) {
-        AsyncImage(
-            model = url,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.size(size.dp)
-        )
+        if (request != null) {
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(size.dp)
+            )
+        }
     }
 }
 

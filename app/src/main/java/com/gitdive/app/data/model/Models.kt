@@ -1,5 +1,6 @@
 package com.gitdive.app.data.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -23,6 +24,24 @@ enum class DiscoverWindow {
     RECENTLY_UPDATED
 }
 
+enum class CacheFreshness {
+    LIVE_NETWORK,
+    FRESH_L1,
+    FRESH_L2,
+    STALE_L1,
+    STALE_L2
+}
+
+enum class ProviderStatus {
+    LOADING,
+    OK,
+    RATE_LIMITED,
+    ERROR,
+    SKIPPED
+}
+
+@Immutable
+@Serializable
 data class ApkAsset(
     val id: Long,
     val name: String,
@@ -32,6 +51,8 @@ data class ApkAsset(
     val sha256: String? = null
 )
 
+@Immutable
+@Serializable
 data class ReleaseLite(
     val tag: String,
     val name: String?,
@@ -43,6 +64,8 @@ data class ReleaseLite(
     val assetsCount: Int
 )
 
+@Immutable
+@Serializable
 data class FDroidPackageInfo(
     val packageName: String,
     val name: String,
@@ -59,6 +82,8 @@ data class FDroidPackageInfo(
     val lastUpdatedIso: String?
 )
 
+@Immutable
+@Serializable
 data class RepoCard(
     val id: String,
     val owner: String,
@@ -122,11 +147,15 @@ data class DiscoverData(
     val trending: List<RepoCard>
 )
 
+@Immutable
+@Serializable
 data class FreshDiscoverResult(
     val items: List<RepoCard>,
     val queryUsed: String,
     val rateLimited: Boolean = false,
-    val fdroidIncluded: Boolean = false
+    val fdroidIncluded: Boolean = false,
+    val freshness: CacheFreshness = CacheFreshness.LIVE_NETWORK,
+    val cachedAtMs: Long = 0L
 )
 
 /** Error taxonomy shared by ViewModels. */

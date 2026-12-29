@@ -160,3 +160,42 @@ interface DownloadRecordDao {
     @Query("DELETE FROM download_records")
     suspend fun clearAll()
 }
+
+@Dao
+interface HyperCacheDao {
+    @Query("SELECT * FROM hyper_cache WHERE cacheKey = :key LIMIT 1")
+    suspend fun get(key: String): CacheEntryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(entry: CacheEntryEntity)
+
+    @Query("DELETE FROM hyper_cache WHERE cacheKey = :key")
+    suspend fun delete(key: String)
+
+    @Query("DELETE FROM hyper_cache WHERE staleUntil <= :nowMs")
+    suspend fun deleteExpired(nowMs: Long)
+
+    @Query("DELETE FROM hyper_cache WHERE namespace = :namespace")
+    suspend fun deleteNamespace(namespace: String)
+
+    @Query("DELETE FROM hyper_cache")
+    suspend fun clearAll()
+
+    @Query("SELECT COUNT(*) FROM hyper_cache")
+    suspend fun count(): Int
+
+    @Query("SELECT COALESCE(SUM(byteSize), 0) FROM hyper_cache")
+    suspend fun totalBytes(): Long
+
+    @Query(
+        """
+        DELETE FROM hyper_cache
+        WHERE cacheKey IN (
+            SELECT cacheKey FROM hyper_cache
+            ORDER BY cachedAt ASC
+            LIMIT :limit
+        )
+        """
+    )
+    suspend fun evictOldest(limit: Int)
+}

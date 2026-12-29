@@ -201,7 +201,12 @@ object DownloadNotificationHelper {
         segments: Int,
         verifying: Boolean = false
     ) {
-        if (!hasNotificationPermission(context)) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) return
         val notif = buildProgressNotification(
             context = context,
             recordId = recordId,
@@ -214,8 +219,11 @@ object DownloadNotificationHelper {
             segments = segments,
             verifying = verifying
         )
-        runCatching {
+        try {
             NotificationManagerCompat.from(context).notify(notificationId(recordId), notif)
+        } catch (_: SecurityException) {
+            // Permission may have been revoked between check and dispatch.
+        } catch (_: RuntimeException) {
         }
     }
 
@@ -227,7 +235,12 @@ object DownloadNotificationHelper {
         contentType: String,
         language: AppLanguage
     ) {
-        if (!hasNotificationPermission(context)) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) return
         ensureChannels(context, language)
         val strings = stringsFor(language)
         val baseReq = notificationId(recordId)
@@ -274,8 +287,11 @@ object DownloadNotificationHelper {
             }
             .build()
 
-        runCatching {
+        try {
             NotificationManagerCompat.from(context).notify(baseReq, notif)
+        } catch (_: SecurityException) {
+            // Permission may have been revoked between check and dispatch.
+        } catch (_: RuntimeException) {
         }
     }
 
@@ -287,7 +303,12 @@ object DownloadNotificationHelper {
         totalBytes: Long,
         language: AppLanguage
     ) {
-        if (!hasNotificationPermission(context)) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) return
         ensureChannels(context, language)
         val strings = stringsFor(language)
         val baseReq = notificationId(recordId)
@@ -317,8 +338,11 @@ object DownloadNotificationHelper {
             )
             .build()
 
-        runCatching {
+        try {
             NotificationManagerCompat.from(context).notify(baseReq, notif)
+        } catch (_: SecurityException) {
+            // Permission may have been revoked between check and dispatch.
+        } catch (_: RuntimeException) {
         }
     }
 
@@ -329,7 +353,12 @@ object DownloadNotificationHelper {
         error: String,
         language: AppLanguage
     ) {
-        if (!hasNotificationPermission(context)) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) return
         ensureChannels(context, language)
         val strings = stringsFor(language)
         val baseReq = notificationId(recordId)
@@ -350,8 +379,11 @@ object DownloadNotificationHelper {
             )
             .build()
 
-        runCatching {
+        try {
             NotificationManagerCompat.from(context).notify(baseReq, notif)
+        } catch (_: SecurityException) {
+            // Permission may have been revoked between check and dispatch.
+        } catch (_: RuntimeException) {
         }
     }
 

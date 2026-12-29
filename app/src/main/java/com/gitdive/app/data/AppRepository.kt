@@ -1,5 +1,12 @@
 package com.gitdive.app.data
 
+import com.gitdive.app.data.core.CachePolicy
+import com.gitdive.app.data.core.HyperMetrics
+import com.gitdive.app.data.core.HyperNetwork
+import com.gitdive.app.data.core.HyperRateLimiter
+import com.gitdive.app.data.core.LruMemoryCache
+import com.gitdive.app.data.core.MultiLayerCache
+import com.gitdive.app.data.core.RequestCoalescer
 import com.gitdive.app.data.model.ApkAsset
 import com.gitdive.app.data.model.AppException
 import com.gitdive.app.data.model.ContentKind
@@ -21,6 +28,9 @@ import com.gitdive.app.data.model.parseSha256Digest
 import com.gitdive.app.data.remote.FDroidApiService
 import com.gitdive.app.data.remote.FDroidIndexV2Parser
 import com.gitdive.app.data.remote.GitHubApiService
+import com.gitdive.app.data.search.FDroidSearchIndex
+import com.gitdive.app.data.search.SearchScorer
+import com.gitdive.app.util.Fmt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -28,10 +38,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.builtins.ListSerializer
 import retrofit2.HttpException
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -39,44 +52,49 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
-import java.util.concurrent.ConcurrentHashMap
 
 /* =====================================================================
-   GitHub + F-Droid data layer — single source of truth for the UI.
-   - Memory cache with 10-minute TTL (protects the 60 req/h anonymous
-     GitHub budget; a personal token raises it to 5,000 req/h).
-   - Honest error taxonomy: rate_limit / not_found / network / generic.
-   - Honest content state: READY only when a real APK asset exists.
-   - Source labelling: GITHUB / FDROID / BOTH.
+   GitDive HyperCore data layer — single source of truth for the UI.
+   - L1 LRU memory cache + optional L2 persistent Room cache (MultiLayerCache).
+   - Single-flight RequestCoalescer prevents duplicate identical network calls.
+   - Header-driven HyperRateLimiter stops aggressive retries when rate-limited.
+   - Pre-indexed FDroidSearchIndex for sub-millisecond local search & recency.
+   - Concurrent parallel provider execution across Search, Explore, and Detail.
    ===================================================================== */
 
 class AppRepository(
     private val api: GitHubApiService,
-    private val fdroidApi: FDroidApiService? = null
+    private val fdroidApi: FDroidApiService? = null,
+    private val multiLayerCache: MultiLayerCache? = null,
+    val rateLimiter: HyperRateLimiter = HyperRateLimiter(),
+    val metrics: HyperMetrics = HyperMetrics()
 ) {
 
-    private data class CacheEntry(val at: Long, val value: Any?)
-
-    private val cache = ConcurrentHashMap<String, CacheEntry>()
+    private val l1Cache = LruMemoryCache<Any?>(maxEntries = MAX_CACHE_ENTRIES)
+    private val coalescer = RequestCoalescer(metrics)
     private val callTimestamps = ArrayDeque<Long>()
     private val callTimestampsLock = Any()
 
     private val fdroidIndexMutex = Mutex()
+    private val fdroidPkgSemaphore = Semaphore(4)
+    private val githubFanoutSemaphore = Semaphore(3)
 
-    // Cached F-Droid index snapshot (lightweight list parsed from index-v2.json)
+    // Pre-indexed F-Droid snapshot (lowercased strings + sorted recency order).
     @Volatile
-    private var fdroidIndexCache: List<FDroidPackageInfo>? = null
+    private var fdroidIndex: FDroidSearchIndex = FDroidSearchIndex.EMPTY
 
     @Volatile
     private var fdroidIndexCachedAt: Long = 0L
 
     companion object {
         private const val TTL_MS = 10 * 60 * 1000L
-        private const val FRESH_LIVE_TTL_MS = 30 * 1000L
-        private const val MAX_CACHE_ENTRIES = 120
-        private const val FDROID_INDEX_TTL_MS = 15 * 60 * 1000L
+        private const val STALE_TTL_MS = 60 * 60 * 1000L
+        private const val FRESH_LIVE_TTL_MS = 45 * 1000L
+        private const val MAX_CACHE_ENTRIES = 256
+        private const val FDROID_INDEX_TTL_MS = 30 * 60 * 1000L
         private const val FDROID_INDEX_MAX_ITEMS = 4000
         private const val FDROID_INDEX_TIMEOUT_MS = 12_000L
+        private const val FDROID_INDEX_L2_KEY = "fdroid:index-v2:snapshot"
         private const val FDROID_REPO_BASE = "https://f-droid.org/repo"
 
         private val GITHUB_URL_REGEX =
@@ -235,40 +253,11 @@ class AppRepository(
             )
         }
 
-        /**
-         * Merges GitHub and F-Droid cards without losing source attribution.
-         * Matching repos (same owner/repo ignoring case) become RepoSource.BOTH.
-         */
-        fun mergeSources(github: List<RepoCard>, fdroid: List<RepoCard>): List<RepoCard> {
-            val byKey = LinkedHashMap<String, RepoCard>()
-            for (g in github) {
-                byKey[g.fullName.lowercase()] = g
-            }
-            for (f in fdroid) {
-                val key = f.fullName.lowercase()
-                val existing = byKey[key]
-                if (existing != null) {
-                    byKey[key] = existing.copy(
-                        source = RepoSource.BOTH,
-                        fdroidPackage = f.fdroidPackage ?: existing.fdroidPackage,
-                        fdroidInfo = f.fdroidInfo ?: existing.fdroidInfo,
-                        contentState = if (existing.contentState == ContentState.UNKNOWN && f.fdroidInfo != null) {
-                            ContentState.READY
-                        } else {
-                            existing.contentState
-                        }
-                    )
-                } else {
-                    byKey[f.id.lowercase()] = f
-                }
-            }
-            return byKey.values.toList()
-        }
+        /** Merges GitHub and F-Droid cards canonically without losing source attribution. */
+        fun mergeSources(github: List<RepoCard>, fdroid: List<RepoCard>): List<RepoCard> =
+            SearchScorer.deduplicate(github, fdroid)
 
-        /**
-         * Builds real GitHub search query qualifiers and sort order for Fresh Discover.
-         * Returns Pair(query, sort).
-         */
+        /** Builds real GitHub search query qualifiers and sort order for Fresh Discover. */
         fun buildFreshQuery(
             window: DiscoverWindow,
             categorySlug: String?,
@@ -299,11 +288,7 @@ class AppRepository(
                 "libraries" -> "topic:android-library OR topic:kotlin-library OR topic:library"
                 else -> scopeQualifier
             }
-            val baseQualifier = if (isDefaultScope) {
-                scopeQualifier
-            } else {
-                categoryTopic
-            }
+            val baseQualifier = if (isDefaultScope) scopeQualifier else categoryTopic
 
             val timeQualifier = when (window) {
                 DiscoverWindow.JUST_NOW -> "pushed:>${ISO_INSTANT_SECONDS.format(now.minus(15, ChronoUnit.MINUTES))}"
@@ -317,37 +302,76 @@ class AppRepository(
             val combined = if (baseQualifier.isBlank()) timeQualifier else "$baseQualifier $timeQualifier"
             return combined to "updated"
         }
+
+        private fun cutoffFor(window: DiscoverWindow, now: Instant): Instant = when (window) {
+            DiscoverWindow.JUST_NOW -> now.minus(15, ChronoUnit.MINUTES)
+            DiscoverWindow.LAST_HOUR -> now.minus(1, ChronoUnit.HOURS)
+            DiscoverWindow.TODAY -> now.minus(24, ChronoUnit.HOURS)
+            DiscoverWindow.THIS_WEEK -> now.minus(7, ChronoUnit.DAYS)
+            DiscoverWindow.NEW_RELEASES -> now.minus(7, ChronoUnit.DAYS)
+            DiscoverWindow.RECENTLY_UPDATED -> now.minus(14, ChronoUnit.DAYS)
+        }
     }
 
-    /* -------------------- cache + budget -------------------- */
+    fun hasFDroid(): Boolean = fdroidApi != null
+
+    /* -------------------- cache + coalescing + budget -------------------- */
 
     @Suppress("UNCHECKED_CAST")
     private suspend fun <T> cached(
         key: String,
         ttlMs: Long = TTL_MS,
         forceRefresh: Boolean = false,
+        isSearchEndpoint: Boolean = false,
         fetch: suspend () -> T
     ): T {
+        val now = System.currentTimeMillis()
         if (!forceRefresh) {
-            val entry = cache[key]
-            if (entry != null && System.currentTimeMillis() - entry.at < ttlMs) {
+            val entry = l1Cache.get(key, now)
+            if (entry != null && now < entry.freshUntil) {
+                metrics.recordL1Hit()
                 return entry.value as T
             }
         }
-        val value = withCallBudget { fetch() }
-        pruneCacheIfNeeded()
-        cache[key] = CacheEntry(System.currentTimeMillis(), value)
-        return value
-    }
 
-    private fun pruneCacheIfNeeded() {
-        val now = System.currentTimeMillis()
-        if (cache.size < MAX_CACHE_ENTRIES) return
-        val expiredKeys = cache.entries.filter { now - it.value.at >= TTL_MS }.map { it.key }
-        expiredKeys.forEach { cache.remove(it) }
-        if (cache.size >= MAX_CACHE_ENTRIES) {
-            val oldest = cache.entries.sortedBy { it.value.at }.take(cache.size - MAX_CACHE_ENTRIES + 16)
-            oldest.forEach { cache.remove(it.key) }
+        if (!forceRefresh && rateLimiter.isBlocked(isSearchEndpoint, now)) {
+            metrics.recordRateLimitHit()
+            val stale = l1Cache.get(key, now)
+            if (stale != null) {
+                return stale.value as T
+            }
+            throw AppException.RateLimit()
+        }
+
+        return coalescer.coalesce(key) {
+            // Double-check L1 after acquiring single-flight slot.
+            val checkNow = System.currentTimeMillis()
+            if (!forceRefresh) {
+                val entry = l1Cache.get(key, checkNow)
+                if (entry != null && checkNow < entry.freshUntil) {
+                    metrics.recordL1Hit()
+                    return@coalesce entry.value as T
+                }
+            }
+            val value = try {
+                withCallBudget {
+                    metrics.recordNetworkFetch()
+                    HyperNetwork.withBackoff(maxAttempts = 2) {
+                        fetch()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val mapped = mapError(e, isSearchEndpoint)
+                if (mapped is AppException.RateLimit) {
+                    rateLimiter.markLimited(isSearchEndpoint)
+                    metrics.recordRateLimitHit()
+                }
+                throw mapped
+            }
+            l1Cache.put(key, value, freshTtlMs = ttlMs, staleTtlMs = maxOf(ttlMs, STALE_TTL_MS))
+            value
         }
     }
 
@@ -370,21 +394,34 @@ class AppRepository(
         }
     }
 
-    fun cacheSize(): Int = cache.size + (fdroidIndexCache?.size ?: 0)
+    fun cacheSize(): Int = l1Cache.size() + (multiLayerCache?.l1Size() ?: 0) + fdroidIndex.size
 
     fun clearCache() {
-        cache.clear()
-        fdroidIndexCache = null
+        l1Cache.clear()
+        multiLayerCache?.clearL1Only()
+        fdroidIndex = FDroidSearchIndex.EMPTY
         fdroidIndexCachedAt = 0L
+        rateLimiter.reset()
+    }
+
+    suspend fun clearAllCaches() {
+        clearCache()
+        multiLayerCache?.clearAll()
     }
 
     fun callsThisHour(): Int = synchronized(callTimestampsLock) { callTimestamps.size }
 
-    private fun mapError(e: Exception): AppException = when (e) {
+    private fun mapError(e: Exception, isSearchEndpoint: Boolean = false): AppException = when (e) {
         is AppException -> e
         is HttpException -> when {
-            e.code() == 403 || e.code() == 429 -> AppException.RateLimit()
-            e.response()?.headers()?.get("X-RateLimit-Remaining") == "0" -> AppException.RateLimit()
+            e.code() == 403 || e.code() == 429 -> {
+                rateLimiter.markLimited(isSearchEndpoint)
+                AppException.RateLimit()
+            }
+            e.response()?.headers()?.get("X-RateLimit-Remaining") == "0" -> {
+                rateLimiter.markLimited(isSearchEndpoint)
+                AppException.RateLimit()
+            }
             e.code() == 404 -> AppException.NotFound()
             e.code() in 500..599 -> AppException.Network()
             else -> AppException.Generic()
@@ -403,54 +440,106 @@ class AppRepository(
         }
     }
 
-    /* -------------------- F-Droid helpers -------------------- */
+    /* -------------------- F-Droid helpers (pre-indexed + L2) -------------------- */
 
-    private suspend fun loadFDroidIndexIfNeeded(): List<FDroidPackageInfo> = fdroidIndexMutex.withLock {
-        val service = fdroidApi ?: return@withLock emptyList()
-        val cachedList = fdroidIndexCache
-        if (cachedList != null && System.currentTimeMillis() - fdroidIndexCachedAt < FDROID_INDEX_TTL_MS) {
-            return@withLock cachedList
-        }
-        return@withLock try {
-            val parsed = withTimeoutOrNull(FDROID_INDEX_TIMEOUT_MS) {
-                withContext(Dispatchers.IO) {
-                    service.getIndexV2().byteStream().use { stream ->
-                        FDroidIndexV2Parser.parseStream(stream, maxResults = FDROID_INDEX_MAX_ITEMS)
+    private suspend fun loadFDroidIndexIfNeeded(forceRefresh: Boolean = false): FDroidSearchIndex =
+        fdroidIndexMutex.withLock {
+            val service = fdroidApi ?: return@withLock FDroidSearchIndex.EMPTY
+            val now = System.currentTimeMillis()
+            if (!forceRefresh && fdroidIndex.size > 0 && now - fdroidIndexCachedAt < FDROID_INDEX_TTL_MS) {
+                return@withLock fdroidIndex
+            }
+
+            // Try L2 persistent snapshot first when cold (avoids re-downloading multi-MB index-v2.json!)
+            if (!forceRefresh && fdroidIndex.size == 0 && multiLayerCache != null) {
+                val l2 = multiLayerCache.get(
+                    FDROID_INDEX_L2_KEY,
+                    ListSerializer(FDroidPackageInfo.serializer()),
+                    now
+                )
+                if (l2 != null && l2.value.isNotEmpty()) {
+                    val rebuilt = withContext(Dispatchers.Default) {
+                        FDroidSearchIndex.build(l2.value)
                     }
+                    fdroidIndex = rebuilt
+                    fdroidIndexCachedAt = l2.cachedAtMs
+                    if (l2.isFresh) return@withLock rebuilt
                 }
-            } ?: return@withLock cachedList ?: emptyList()
-            fdroidIndexCache = parsed
-            fdroidIndexCachedAt = System.currentTimeMillis()
-            parsed
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            cachedList ?: emptyList()
+            }
+
+            return@withLock try {
+                val parsed = withTimeoutOrNull(FDROID_INDEX_TIMEOUT_MS) {
+                    val raw = withContext(Dispatchers.IO) {
+                        service.getIndexV2().byteStream().use { stream ->
+                            FDroidIndexV2Parser.parseStream(stream, maxResults = FDROID_INDEX_MAX_ITEMS)
+                        }
+                    }
+                    raw
+                } ?: return@withLock fdroidIndex
+
+                val indexed = withContext(Dispatchers.Default) {
+                    FDroidSearchIndex.build(parsed)
+                }
+                fdroidIndex = indexed
+                fdroidIndexCachedAt = System.currentTimeMillis()
+                multiLayerCache?.put(
+                    FDROID_INDEX_L2_KEY,
+                    parsed,
+                    ListSerializer(FDroidPackageInfo.serializer()),
+                    CachePolicy.FDROID_INDEX
+                )
+                indexed
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                fdroidIndex
+            }
         }
+
+    /** Instant allocation-free lookup against already-loaded F-Droid index (zero I/O). */
+    fun searchFDroidIndexInstant(query: String, limit: Int = 25): List<RepoCard> {
+        val current = fdroidIndex
+        if (current.size == 0) return emptyList()
+        return current.search(query, limit).map { fdroidToRepoCard(it) }
+    }
+
+    /** Instant recency slice against already-loaded F-Droid index (zero I/O). */
+    fun getFDroidFreshInstant(window: DiscoverWindow, now: Instant = Instant.now(), limit: Int = 30): List<RepoCard> {
+        val current = fdroidIndex
+        if (current.size == 0) return emptyList()
+        val cutoffMs = cutoffFor(window, now).toEpochMilli()
+        return current.updatedSince(cutoffMs, limit).map { fdroidToRepoCard(it) }
+    }
+
+    suspend fun getFDroidFresh(
+        window: DiscoverWindow,
+        now: Instant = Instant.now(),
+        forceRefresh: Boolean = false,
+        limit: Int = 30
+    ): List<RepoCard> {
+        if (fdroidApi == null) return emptyList()
+        val idx = loadFDroidIndexIfNeeded(forceRefresh = forceRefresh)
+        val cutoffMs = cutoffFor(window, now).toEpochMilli()
+        return idx.updatedSince(cutoffMs, limit).map { fdroidToRepoCard(it) }
     }
 
     suspend fun searchFDroid(query: String, limit: Int = 15): List<RepoCard> {
-        val service = fdroidApi ?: return emptyList()
+        if (fdroidApi == null) return emptyList()
         val q = query.trim().lowercase()
         if (q.length < 2) return emptyList()
 
-        // First search in cached index v2 entries.
+        // First search in pre-indexed F-Droid index v2 snapshot.
         val index = loadFDroidIndexIfNeeded()
-        val fromIndex = index.filter { entry ->
-            entry.name.lowercase().contains(q) ||
-                entry.summary.lowercase().contains(q) ||
-                entry.packageName.lowercase().contains(q)
-        }.take(limit).map { fdroidToRepoCard(it) }
-
+        val fromIndex = index.search(q, limit).map { fdroidToRepoCard(it) }
         if (fromIndex.isNotEmpty()) return fromIndex
 
-        // If query looks like a package name, probe /api/v1/packages/{packageName} directly.
+        // Direct package-id probe if query looks like a reverse-DNS package name.
         if (q.contains('.') && !q.contains(' ')) {
             val pkg = fetchFDroidPackage(q)
             if (pkg != null) return listOf(fdroidToRepoCard(pkg))
         }
 
-        // Also match known catalog apps mapped to real F-Droid packages.
+        // Parallel bounded lookup for matching catalog F-Droid packages (instead of serial loop).
         val catalogMatches = APP_CATALOG.filter { app ->
             app.fdroidPackage != null && (
                 app.display.lowercase().contains(q) ||
@@ -459,65 +548,95 @@ class AppRepository(
                 )
         }.take(3)
 
-        val resolved = mutableListOf<RepoCard>()
-        for (app in catalogMatches) {
-            val pkg = app.fdroidPackage ?: continue
-            val info = fetchFDroidPackage(pkg) ?: continue
-            val card = fdroidToRepoCard(info).copy(
-                id = "${app.owner}/${app.repo}",
-                owner = app.owner,
-                repo = app.repo,
-                fullName = "${app.owner}/${app.repo}",
-                display = app.display,
-                htmlUrl = "https://github.com/${app.owner}/${app.repo}"
-            )
-            resolved.add(card)
+        if (catalogMatches.isEmpty()) return emptyList()
+        return coroutineScope {
+            catalogMatches.map { app ->
+                async {
+                    val pkg = app.fdroidPackage ?: return@async null
+                    val info = fdroidPkgSemaphore.withPermit { fetchFDroidPackage(pkg) } ?: return@async null
+                    fdroidToRepoCard(info).copy(
+                        id = "${app.owner}/${app.repo}",
+                        owner = app.owner,
+                        repo = app.repo,
+                        fullName = "${app.owner}/${app.repo}",
+                        display = app.display,
+                        htmlUrl = "https://github.com/${app.owner}/${app.repo}"
+                    )
+                }
+            }.awaitAll().filterNotNull()
         }
-        return resolved
     }
 
     suspend fun fetchFDroidPackage(packageName: String): FDroidPackageInfo? {
         val service = fdroidApi ?: return null
         val key = "fdroid:pkg:$packageName"
-        val cachedEntry = cache[key]
-        if (cachedEntry != null && System.currentTimeMillis() - cachedEntry.at < TTL_MS) {
-            return cachedEntry.value as? FDroidPackageInfo
+        val now = System.currentTimeMillis()
+        l1Cache.get(key, now)?.let { entry ->
+            if (now < entry.freshUntil) {
+                metrics.recordL1Hit()
+                return entry.value as? FDroidPackageInfo
+            }
         }
 
-        // Prefer richer info from index-v2 cache when already present (includes size, sha256, summary).
-        val fromIndex = fdroidIndexCache?.firstOrNull { it.packageName == packageName }
-        return try {
-            val v1 = service.getPackage(packageName)
-            val suggested = v1.packages.firstOrNull { it.versionCode == v1.suggestedVersionCode }
-                ?: v1.packages.maxByOrNull { it.versionCode }
-                ?: return fromIndex
-            val apkName = "${packageName}_${suggested.versionCode}.apk"
-            val merged = FDroidPackageInfo(
-                packageName = packageName,
-                name = fromIndex?.name ?: packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() },
-                summary = fromIndex?.summary.orEmpty(),
-                versionName = suggested.versionName.ifBlank { suggested.versionCode.toString() },
-                versionCode = suggested.versionCode,
-                sizeBytes = if (fromIndex?.versionCode == suggested.versionCode) fromIndex.sizeBytes else 0L,
-                sha256 = if (fromIndex?.versionCode == suggested.versionCode) fromIndex.sha256 else null,
-                downloadUrl = "$FDROID_REPO_BASE/$apkName",
-                apkName = apkName,
-                license = fromIndex?.license,
-                sourceCodeUrl = fromIndex?.sourceCodeUrl,
-                iconUrl = fromIndex?.iconUrl,
-                lastUpdatedIso = fromIndex?.lastUpdatedIso
-            )
-            cache[key] = CacheEntry(System.currentTimeMillis(), merged)
-            merged
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            fromIndex
+        val fromIndex = fdroidIndex.findByPackage(packageName)
+        return coalescer.coalesce(key) {
+            try {
+                val v1 = HyperNetwork.withBackoff(maxAttempts = 2) {
+                    service.getPackage(packageName)
+                }
+                val suggested = v1.packages.firstOrNull { it.versionCode == v1.suggestedVersionCode }
+                    ?: v1.packages.maxByOrNull { it.versionCode }
+                    ?: return@coalesce fromIndex
+                val apkName = "${packageName}_${suggested.versionCode}.apk"
+                val merged = FDroidPackageInfo(
+                    packageName = packageName,
+                    name = fromIndex?.name ?: packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() },
+                    summary = fromIndex?.summary.orEmpty(),
+                    versionName = suggested.versionName.ifBlank { suggested.versionCode.toString() },
+                    versionCode = suggested.versionCode,
+                    sizeBytes = if (fromIndex?.versionCode == suggested.versionCode) fromIndex.sizeBytes else 0L,
+                    sha256 = if (fromIndex?.versionCode == suggested.versionCode) fromIndex.sha256 else null,
+                    downloadUrl = "$FDROID_REPO_BASE/$apkName",
+                    apkName = apkName,
+                    license = fromIndex?.license,
+                    sourceCodeUrl = fromIndex?.sourceCodeUrl,
+                    iconUrl = fromIndex?.iconUrl,
+                    lastUpdatedIso = fromIndex?.lastUpdatedIso
+                )
+                l1Cache.put(key, merged, freshTtlMs = TTL_MS, staleTtlMs = STALE_TTL_MS)
+                merged
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                fromIndex
+            }
         }
     }
 
-    /* -------------------- public API -------------------- */
+    /* -------------------- public HyperSpeed API -------------------- */
 
+    /** Coalesced, rate-limit-aware GitHub Search query used by HyperSearch and HyperExplore. */
+    suspend fun searchGitHubOnly(
+        query: String,
+        sort: String? = null,
+        page: Int = 1,
+        perPage: Int = 40,
+        forceRefresh: Boolean = false
+    ): Pair<Int, List<RepoCard>> = guarded {
+        val ttl = if (sort == "updated") FRESH_LIVE_TTL_MS else TTL_MS
+        val res = cached(
+            key = "search:$query:${sort.orEmpty()}:$page:$perPage",
+            ttlMs = ttl,
+            forceRefresh = forceRefresh,
+            isSearchEndpoint = true
+        ) {
+            api.searchRepos(query = query, sort = sort, order = "desc", perPage = perPage, page = page)
+        }
+        val cards = withContext(Dispatchers.Default) { res.items.map { normalize(it) } }
+        res.totalCount to cards
+    }
+
+    /** Concurrent GitHub + F-Droid search with canonical deduplication and relevance scoring. */
     suspend fun search(
         query: String,
         scopeAppsOnly: Boolean,
@@ -530,65 +649,86 @@ class AppRepository(
         } else {
             query
         }
-        val ttl = if (sort == "updated") FRESH_LIVE_TTL_MS else TTL_MS
         var githubError: AppException? = null
         var resTotal = 0
-        val githubCards = try {
-            val res = cached("search:$q:${sort.orEmpty()}:$page:$perPage", ttlMs = ttl) {
-                api.searchRepos(query = q, sort = sort, order = "desc", perPage = perPage, page = page)
+
+        coroutineScope {
+            val ghDef = async {
+                try {
+                    searchGitHubOnly(q, sort, page, perPage)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    githubError = mapError(e, isSearchEndpoint = true)
+                    0 to emptyList()
+                }
             }
-            resTotal = res.totalCount
-            res.items.map { normalize(it) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            githubError = mapError(e)
-            emptyList()
-        }
-
-        val fdroidCards = if (page == 1 && fdroidApi != null) {
-            searchFDroid(query, limit = 25)
-        } else {
-            emptyList()
-        }
-
-        val merged = mergeSources(githubCards, fdroidCards)
-        if (merged.isEmpty() && githubError != null) {
-            throw githubError
-        }
-        val totalCount = resTotal + merged.count { it.source == RepoSource.FDROID }
-        totalCount to merged
-    }
-
-    /** Repo card + honest release state (repo + releases calls). */
-    suspend fun getRepoCard(owner: String, repo: String, forceRefresh: Boolean = false): RepoCard = guarded {
-        val ghRepo = cached("repo:$owner/$repo", forceRefresh = forceRefresh) { api.getRepo(owner, repo) }
-        var card = normalize(ghRepo)
-
-        try {
-            val releases = cached("releases:$owner/$repo:20", forceRefresh = forceRefresh) {
-                api.getReleases(owner, repo, perPage = 20)
+            val fdDef = if (page == 1 && fdroidApi != null) {
+                async<List<RepoCard>> {
+                    try {
+                        searchFDroid(query, limit = 25)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            } else {
+                null
             }
-            val (lite, state) = analyzeReleases(releases)
-            card = card.copy(
-                release = lite,
-                contentState = state,
-                kind = if (state == ContentState.READY) ContentKind.APP else card.kind
+
+            val (cnt, ghCards) = ghDef.await()
+            resTotal = cnt
+            val fdCards = fdDef?.await().orEmpty()
+
+            val merged = SearchScorer.rank(
+                SearchScorer.deduplicate(ghCards, fdCards),
+                rawQuery = query,
+                sortNewest = (sort == "updated")
             )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            card = card.copy(contentState = ContentState.UNKNOWN)
+            if (merged.isEmpty() && githubError != null) {
+                throw githubError!!
+            }
+            val totalCount = resTotal + merged.count { it.source == RepoSource.FDROID }
+            totalCount to merged
         }
-        card
     }
 
-    /**
-     * Loads a verified featured app independently:
-     * - Queries up to 3 catalog apps in parallel (bounded timeout) so Home never stalls on a serial waterfall.
-     * - If GitHub fails or returns no ready app, falls back to a real F-Droid catalog package.
-     * - Never swallows CancellationException; throws real AppException only if ALL sources fail.
-     */
+    /** Repo card + honest release state (repo + releases fetched CONCURRENTLY). */
+    suspend fun getRepoCard(owner: String, repo: String, forceRefresh: Boolean = false): RepoCard = guarded {
+        coroutineScope {
+            val repoDef = async {
+                cached("repo:$owner/$repo", forceRefresh = forceRefresh) { api.getRepo(owner, repo) }
+            }
+            val relDef = async {
+                try {
+                    cached("releases:$owner/$repo:20", forceRefresh = forceRefresh) {
+                        api.getReleases(owner, repo, perPage = 20)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            }
+
+            val ghRepo = repoDef.await()
+            val releases = relDef.await()
+            val base = normalize(ghRepo)
+            if (releases != null) {
+                val (lite, state) = analyzeReleases(releases)
+                base.copy(
+                    release = lite,
+                    contentState = state,
+                    kind = if (state == ContentState.READY) ContentKind.APP else base.kind
+                )
+            } else {
+                base.copy(contentState = ContentState.UNKNOWN)
+            }
+        }
+    }
+
+    /** Featured catalog app fetched in parallel with F-Droid fallback. */
     suspend fun getFeaturedApp(forceRefresh: Boolean = false): RepoCard? = guarded {
         val candidates = APP_CATALOG.take(3)
         var lastError: AppException? = null
@@ -600,11 +740,7 @@ class AppRepository(
                         val card = withTimeoutOrNull(8_000L) {
                             getRepoCard(entry.owner, entry.repo, forceRefresh = forceRefresh)
                         }
-                        if (card != null && card.contentState == ContentState.READY) {
-                            card.copy(display = entry.display)
-                        } else {
-                            card?.copy(display = entry.display)
-                        }
+                        card?.copy(display = entry.display)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -618,7 +754,6 @@ class AppRepository(
         val readyGitHub = ghResults.firstOrNull { it != null && it.contentState == ContentState.READY }
         if (readyGitHub != null) return@guarded readyGitHub
 
-        // Fallback: try real F-Droid package info for the first catalog app with an F-Droid package.
         if (fdroidApi != null) {
             for (entry in candidates) {
                 val pkgName = entry.fdroidPackage ?: continue
@@ -641,11 +776,7 @@ class AppRepository(
         null
     }
 
-    /**
-     * Loads real trending apps independently using a valid GitHub Search query
-     * (within GitHub's 5-boolean-operator limit to avoid HTTP 422).
-     * Throws honest AppException (RateLimit / Network / Generic) on failure.
-     */
+    /** Trending repos using a valid GitHub Search query (<= 5 boolean operators). */
     suspend fun getTrendingRepos(forceRefresh: Boolean = false): List<RepoCard> = guarded {
         val since = ISO_DATE_UTC.format(Instant.now().minus(7, ChronoUnit.DAYS))
         val primaryQuery = "topic:android-app pushed:>$since"
@@ -653,7 +784,8 @@ class AppRepository(
             cached(
                 key = "trending:android-app:$since",
                 ttlMs = 5 * 60 * 1000L,
-                forceRefresh = forceRefresh
+                forceRefresh = forceRefresh,
+                isSearchEndpoint = true
             ) {
                 api.searchRepos(
                     query = primaryQuery,
@@ -665,15 +797,15 @@ class AppRepository(
             }
         }
         if (res.items.isNotEmpty()) {
-            return@guarded res.items.map { normalize(it) }
+            return@guarded withContext(Dispatchers.Default) { res.items.map { normalize(it) } }
         }
 
-        // Secondary fallback query if no items matched the 7-day window.
         val fallback = withTimeout(12_000L) {
             cached(
                 key = "trending:android:fallback",
                 ttlMs = 5 * 60 * 1000L,
-                forceRefresh = forceRefresh
+                forceRefresh = forceRefresh,
+                isSearchEndpoint = true
             ) {
                 api.searchRepos(
                     query = "topic:android",
@@ -684,7 +816,7 @@ class AppRepository(
                 )
             }
         }
-        fallback.items.map { normalize(it) }
+        withContext(Dispatchers.Default) { fallback.items.map { normalize(it) } }
     }
 
     /** Home combined helper (parallel & non-blocking across sources). */
@@ -712,12 +844,7 @@ class AppRepository(
         }
     }
 
-    /**
-     * Fresh Discover feed built on real timestamps with window qualifiers
-     * (pushed:>, created:>) sorted by recency.
-     * Never invents counters or fake items — when rate limited, returns an honest
-     * empty result with rateLimited = true.
-     */
+    /** Concurrent Fresh Discover (GitHub + F-Droid fetched in parallel). */
     suspend fun getFreshDiscover(
         window: DiscoverWindow,
         categorySlug: String?,
@@ -726,87 +853,63 @@ class AppRepository(
         forceRefresh: Boolean = false
     ): FreshDiscoverResult = guarded {
         val (query, sort) = buildFreshQuery(window, categorySlug, type, now)
-        val ttl = when (window) {
-            DiscoverWindow.JUST_NOW, DiscoverWindow.LAST_HOUR -> FRESH_LIVE_TTL_MS
-            else -> TTL_MS
-        }
-        var rateLimited = false
-        val githubItems = try {
-            val res = cached(
-                key = "fresh:$window:$categorySlug:$type:$query",
-                ttlMs = ttl,
-                forceRefresh = forceRefresh
-            ) {
-                api.searchRepos(
-                    query = query,
-                    sort = sort,
-                    order = "desc",
-                    perPage = 50,
-                    page = 1
-                )
-            }
-            res.items.map { normalize(it) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val mapped = mapError(e)
-            if (mapped is AppException.RateLimit) {
-                rateLimited = true
-                emptyList()
-            } else {
-                throw mapped
-            }
-        }
-
-        // Merge F-Droid entries when viewing Apps/All and category supports Android packages.
         val includeFDroid = type != CategoryType.PROJECTS &&
             categorySlug != "web" &&
             categorySlug != "libraries" &&
             categorySlug != "desktop" &&
             fdroidApi != null
 
-        val fdroidItems = if (includeFDroid && !rateLimited) {
-            if (forceRefresh) {
-                fdroidIndexCachedAt = 0L
-            }
-            val cutoff = when (window) {
-                DiscoverWindow.JUST_NOW -> now.minus(15, ChronoUnit.MINUTES)
-                DiscoverWindow.LAST_HOUR -> now.minus(1, ChronoUnit.HOURS)
-                DiscoverWindow.TODAY -> now.minus(24, ChronoUnit.HOURS)
-                DiscoverWindow.THIS_WEEK -> now.minus(7, ChronoUnit.DAYS)
-                DiscoverWindow.NEW_RELEASES -> now.minus(7, ChronoUnit.DAYS)
-                DiscoverWindow.RECENTLY_UPDATED -> now.minus(14, ChronoUnit.DAYS)
-            }
-            loadFDroidIndexIfNeeded()
-                .mapNotNull { pkg ->
-                    val ts = pkg.lastUpdatedIso?.let { runCatching { Instant.parse(it) }.getOrNull() }
-                    if (ts != null && !ts.isBefore(cutoff)) ts to pkg else null
+        coroutineScope {
+            val ghDef = async {
+                try {
+                    val (_, list) = searchGitHubOnly(query, sort, page = 1, perPage = 50, forceRefresh = forceRefresh)
+                    false to list
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val mapped = mapError(e, isSearchEndpoint = true)
+                    if (mapped is AppException.RateLimit) {
+                        true to emptyList()
+                    } else {
+                        throw mapped
+                    }
                 }
-                .sortedByDescending { it.first }
-                .take(30)
-                .map { fdroidToRepoCard(it.second) }
-        } else {
-            emptyList()
-        }
-
-        val merged = mergeSources(githubItems, fdroidItems)
-            .sortedByDescending { item ->
-                val ts = if (window == DiscoverWindow.NEW_RELEASES) item.createdAt else item.pushedAt
-                runCatching { Instant.parse(ts) }.getOrNull() ?: Instant.EPOCH
+            }
+            val fdDef = if (includeFDroid) {
+                async<List<RepoCard>> {
+                    try {
+                        getFDroidFresh(window, now, forceRefresh = forceRefresh, limit = 30)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            } else {
+                null
             }
 
-        FreshDiscoverResult(
-            items = merged,
-            queryUsed = query,
-            rateLimited = rateLimited,
-            fdroidIncluded = fdroidItems.isNotEmpty()
-        )
+            val (rateLimited, githubItems) = ghDef.await()
+            val fdroidItems = if (!rateLimited) fdDef?.await().orEmpty() else emptyList()
+
+            val merged = sortByRecency(
+                SearchScorer.deduplicate(githubItems, fdroidItems),
+                byCreated = (window == DiscoverWindow.NEW_RELEASES)
+            )
+            FreshDiscoverResult(
+                items = merged,
+                queryUsed = query,
+                rateLimited = rateLimited,
+                fdroidIncluded = fdroidItems.isNotEmpty()
+            )
+        }
     }
 
-    /** Category listing — merges the category's GitHub queries + F-Droid sorted by recency so brand-new apps appear. */
-    suspend fun getCategoryItems(
+    /** Parallel GitHub category fetch bounded by githubFanoutSemaphore. */
+    suspend fun getCategoryGitHubParallel(
         slug: String,
         type: CategoryType,
+        page: Int = 1,
         forceRefresh: Boolean = false
     ): List<RepoCard> = guarded {
         val category = findCategory(slug) ?: return@guarded emptyList()
@@ -817,65 +920,112 @@ class AppRepository(
         }
         if (queries.isEmpty()) return@guarded emptyList()
 
-        val merged = mutableListOf<RepoCard>()
-        val seen = HashSet<String>()
-        for (q in queries) {
-            val res = try {
-                cached(
-                    key = "cat:$q:updated",
-                    ttlMs = FRESH_LIVE_TTL_MS,
-                    forceRefresh = forceRefresh
-                ) {
-                    api.searchRepos(query = q, sort = "updated", order = "desc", perPage = 25, page = 1)
+        var sawRateLimit = false
+        val lists = coroutineScope {
+            queries.map { q ->
+                async {
+                    githubFanoutSemaphore.withPermit {
+                        try {
+                            val res = cached(
+                                key = "cat:$q:updated:p$page",
+                                ttlMs = FRESH_LIVE_TTL_MS,
+                                forceRefresh = forceRefresh,
+                                isSearchEndpoint = true
+                            ) {
+                                api.searchRepos(
+                                    query = q,
+                                    sort = "updated",
+                                    order = "desc",
+                                    perPage = 25,
+                                    page = page
+                                )
+                            }
+                            res.items.map { normalize(it) }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (mapError(e, isSearchEndpoint = true) is AppException.RateLimit) {
+                                sawRateLimit = true
+                            }
+                            emptyList()
+                        }
+                    }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (mapError(e) is AppException.RateLimit) throw AppException.RateLimit()
-                continue
-            }
-            for (item in res.items) {
-                if (seen.add(item.fullName)) merged.add(normalize(item))
-            }
+            }.awaitAll()
         }
+        val merged = SearchScorer.deduplicate(*lists.toTypedArray())
+        if (merged.isEmpty() && sawRateLimit) throw AppException.RateLimit()
+        merged
+    }
 
-        val fdroidCards = if (
-            type != CategoryType.PROJECTS &&
+    /** Parallel bounded F-Droid category catalog lookups. */
+    suspend fun getCategoryFDroidParallel(
+        slug: String,
+        forceRefresh: Boolean = false
+    ): List<RepoCard> = guarded {
+        if (fdroidApi == null) return@guarded emptyList()
+        val catalogApps = if (slug == "all" || slug == "android") {
+            APP_CATALOG.filter { it.fdroidPackage != null }
+        } else {
+            APP_CATALOG.filter { it.category == slug && it.fdroidPackage != null }
+        }
+        if (catalogApps.isEmpty()) return@guarded emptyList()
+
+        coroutineScope {
+            catalogApps.take(6).map { app ->
+                async {
+                    fdroidPkgSemaphore.withPermit {
+                        fetchFDroidPackage(app.fdroidPackage!!)?.let { info ->
+                            fdroidToRepoCard(info).copy(
+                                id = "${app.owner}/${app.repo}",
+                                owner = app.owner,
+                                repo = app.repo,
+                                fullName = "${app.owner}/${app.repo}",
+                                display = app.display,
+                                htmlUrl = "https://github.com/${app.owner}/${app.repo}"
+                            )
+                        }
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
+    /** Category listing — executes GitHub & F-Droid in parallel and sorts with O(N) epoch keys. */
+    suspend fun getCategoryItems(
+        slug: String,
+        type: CategoryType,
+        forceRefresh: Boolean = false
+    ): List<RepoCard> = guarded {
+        val includeFDroid = type != CategoryType.PROJECTS &&
             slug != "web" &&
             slug != "libraries" &&
             slug != "desktop" &&
             fdroidApi != null
-        ) {
-            val catalogApps = if (slug == "all" || slug == "android") {
-                APP_CATALOG.filter { it.fdroidPackage != null }
-            } else {
-                APP_CATALOG.filter { it.category == slug && it.fdroidPackage != null }
-            }
-            catalogApps.take(6).mapNotNull { app ->
-                fetchFDroidPackage(app.fdroidPackage!!)?.let { info ->
-                    fdroidToRepoCard(info).copy(
-                        id = "${app.owner}/${app.repo}",
-                        owner = app.owner,
-                        repo = app.repo,
-                        fullName = "${app.owner}/${app.repo}",
-                        display = app.display,
-                        htmlUrl = "https://github.com/${app.owner}/${app.repo}"
-                    )
-                }
-            }
-        } else {
-            emptyList()
-        }
 
-        mergeSources(merged, fdroidCards)
-            .sortedByDescending { item ->
-                runCatching { Instant.parse(item.pushedAt) }.getOrNull() ?: Instant.EPOCH
+        coroutineScope {
+            val ghDef = async { getCategoryGitHubParallel(slug, type, page = 1, forceRefresh = forceRefresh) }
+            val fdDef = if (includeFDroid) {
+                async<List<RepoCard>> {
+                    try {
+                        getCategoryFDroidParallel(slug, forceRefresh = forceRefresh)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            } else {
+                null
             }
-            .take(50)
+            val gh = ghDef.await()
+            val fd = fdDef?.await().orEmpty()
+            sortByRecency(SearchScorer.deduplicate(gh, fd), byCreated = false).take(50)
+        }
     }
 
+    /** Repo Detail — fetches repo, releases, and README CONCURRENTLY instead of 3 serial round trips! */
     suspend fun getRepoDetail(owner: String, repo: String): RepoDetail = guarded {
-        // Handle pure F-Droid entries (owner == "f-droid")
         if (owner.equals("f-droid", ignoreCase = true) && fdroidApi != null) {
             val pkgInfo = fetchFDroidPackage(repo) ?: throw AppException.NotFound()
             val card = fdroidToRepoCard(pkgInfo)
@@ -887,67 +1037,98 @@ class AppRepository(
             )
         }
 
-        val card = getRepoCard(owner, repo)
-
-        val releases = try {
-            cached("releases:$owner/$repo:20") { api.getReleases(owner, repo, perPage = 20) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            emptyList()
-        }.map { r ->
-            ReleaseFull(
-                id = r.id,
-                tag = r.tag,
-                name = r.name,
-                prerelease = r.prerelease,
-                publishedAt = r.publishedAt,
-                htmlUrl = r.htmlUrl,
-                notes = r.notes,
-                assets = r.assets.map {
-                    ReleaseAsset(
-                        id = it.id,
-                        name = it.name,
-                        size = it.size,
-                        contentType = it.contentType,
-                        downloads = it.downloads,
-                        url = it.downloadUrl,
-                        sha256 = parseSha256Digest(it.digest)
-                    )
+        coroutineScope {
+            val repoDef = async { cached("repo:$owner/$repo") { api.getRepo(owner, repo) } }
+            val releasesDef = async {
+                try {
+                    cached("releases:$owner/$repo:20") { api.getReleases(owner, repo, perPage = 20) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
                 }
+            }
+            val readmeDef = async {
+                try {
+                    cached("readme:$owner/$repo") { api.getReadme(owner, repo).string() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            }
+
+            val ghRepo = repoDef.await()
+            val rawReleases = releasesDef.await()
+            val readme = readmeDef.await()
+
+            val (lite, state) = analyzeReleases(rawReleases)
+            val card = normalize(ghRepo).copy(
+                release = lite,
+                contentState = state,
+                kind = if (state == ContentState.READY) ContentKind.APP else normalize(ghRepo).kind
             )
-        }
 
-        val readme = try {
-            cached("readme:$owner/$repo") { api.getReadme(owner, repo).string() }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
+            val releases = rawReleases.map { r ->
+                ReleaseFull(
+                    id = r.id,
+                    tag = r.tag,
+                    name = r.name,
+                    prerelease = r.prerelease,
+                    publishedAt = r.publishedAt,
+                    htmlUrl = r.htmlUrl,
+                    notes = r.notes,
+                    assets = r.assets.map {
+                        ReleaseAsset(
+                            id = it.id,
+                            name = it.name,
+                            size = it.size,
+                            contentType = it.contentType,
+                            downloads = it.downloads,
+                            url = it.downloadUrl,
+                            sha256 = parseSha256Digest(it.digest)
+                        )
+                    }
+                )
+            }
 
-        // Resolve F-Droid package name from catalog, homepage, or README link.
-        val fdroidPkgName = card.fdroidPackage
-            ?: extractFDroidPackage(card.homepage)
-            ?: extractFDroidPackage(readme)
+            val fdroidPkgName = card.fdroidPackage
+                ?: extractFDroidPackage(card.homepage)
+                ?: extractFDroidPackage(readme)
 
-        val fdroidInfo = fdroidPkgName?.let { fetchFDroidPackage(it) }
-        val enrichedCard = if (fdroidInfo != null) {
-            card.copy(
-                source = RepoSource.BOTH,
-                fdroidPackage = fdroidInfo.packageName,
+            val fdroidInfo = fdroidPkgName?.let { fetchFDroidPackage(it) }
+            val enrichedCard = if (fdroidInfo != null) {
+                card.copy(
+                    source = RepoSource.BOTH,
+                    fdroidPackage = fdroidInfo.packageName,
+                    fdroidInfo = fdroidInfo
+                )
+            } else {
+                card
+            }
+
+            RepoDetail(
+                card = enrichedCard,
+                releases = releases,
+                readme = readme,
                 fdroidInfo = fdroidInfo
             )
-        } else {
-            card
         }
+    }
 
-        RepoDetail(
-            card = enrichedCard,
-            releases = releases,
-            readme = readme,
-            fdroidInfo = fdroidInfo
-        )
+    private fun sortByRecency(items: List<RepoCard>, byCreated: Boolean): List<RepoCard> {
+        if (items.size <= 1) return items
+        val keyed = Array(items.size) { i ->
+            val item = items[i]
+            val ts = if (byCreated) {
+                Fmt.parseEpochMs(item.createdAt)
+            } else {
+                Fmt.parseEpochMs(item.pushedAt.ifBlank { item.updatedAt })
+            }
+            ts to item
+        }
+        keyed.sortByDescending { it.first }
+        return keyed.map { it.second }
     }
 }
 

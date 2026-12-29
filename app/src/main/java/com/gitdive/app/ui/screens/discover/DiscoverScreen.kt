@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
@@ -34,12 +35,13 @@ import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gitdive.app.AppContainer
 import com.gitdive.app.data.CATEGORIES
@@ -77,8 +80,10 @@ fun DiscoverScreen(
     initialCategory: String?,
     onOpenRepo: (String, String) -> Unit
 ) {
-    val vm: DiscoverViewModel = viewModel(factory = vmFactory { DiscoverViewModel(container.repository) })
-    val feedState by vm.feedState.collectAsState()
+    val vm: DiscoverViewModel = viewModel(factory = vmFactory {
+        DiscoverViewModel(container.repository, container.hyperExplore)
+    })
+    val feedState by vm.feedState.collectAsStateWithLifecycle()
 
     var selectedSlug by remember { mutableStateOf(initialCategory ?: "all") }
     var type by remember { mutableStateOf(CategoryType.ALL) }
@@ -101,6 +106,7 @@ fun DiscoverScreen(
         onSelectWindow = { selectedWindow = it },
         onSelectCategory = { selectedSlug = it },
         onRetry = { vm.retry() },
+        onLoadMore = { vm.loadMore() },
         onOpenRepo = onOpenRepo
     )
 }
@@ -115,6 +121,7 @@ fun DiscoverScreenContent(
     onSelectWindow: (DiscoverWindow?) -> Unit,
     onSelectCategory: (String) -> Unit,
     onRetry: () -> Unit,
+    onLoadMore: () -> Unit = {},
     onOpenRepo: (String, String) -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -308,6 +315,16 @@ fun DiscoverScreenContent(
                 }
             }
         }
+        if ((state as? UiState.Success)?.data?.isRefreshing == true) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .testTag("discover_refreshing_bar"),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant
+            )
+        }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
 
         when (state) {
@@ -326,7 +343,7 @@ fun DiscoverScreenContent(
                             modifier = Modifier.testTag("discover_rate_limited")
                         )
                     }
-                    data.items.isEmpty() -> {
+                    data.items.isEmpty() && !data.isRefreshing -> {
                         EmptyState(
                             icon = Icons.Rounded.Schedule,
                             title = strings.freshEmptyTitle,
@@ -335,9 +352,30 @@ fun DiscoverScreenContent(
                             onCta = onRetry
                         )
                     }
+                    data.items.isEmpty() && data.isRefreshing -> LoadingBox()
                     else -> {
+                        val listState = rememberLazyListState()
+                        val shouldLoadMore by remember(
+                            data.items.size,
+                            data.canLoadMore,
+                            data.loadingMore,
+                            data.isRefreshing
+                        ) {
+                            derivedStateOf {
+                                if (!data.canLoadMore || data.loadingMore || data.isRefreshing) return@derivedStateOf false
+                                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                                lastVisible >= (data.items.size - 4).coerceAtLeast(0)
+                            }
+                        }
+                        LaunchedEffect(shouldLoadMore) {
+                            if (shouldLoadMore) onLoadMore()
+                        }
+
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("discover_results_list"),
                             contentPadding = PaddingValues(top = 10.dp, bottom = 20.dp)
                         ) {
                             if (data.queryUsed.isNotBlank()) {
@@ -374,12 +412,42 @@ fun DiscoverScreenContent(
                                     }
                                 }
                             }
-                            items(data.items, key = { it.id }) { card ->
+                            items(
+                                items = data.items,
+                                key = { it.id },
+                                contentType = { "repo_card" }
+                            ) { card ->
                                 RepoCardItem(
                                     card = card,
                                     showAbsoluteTimestamp = data.isFreshMode
                                 ) {
                                     onOpenRepo(card.owner, card.repo)
+                                }
+                            }
+                            if (data.loadingMore) {
+                                item(key = "discover-loading-more") { LoadingBox(Modifier.height(80.dp)) }
+                            } else if (data.canLoadMore) {
+                                item(key = "discover-load-more") {
+                                    Surface(
+                                        onClick = onLoadMore,
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("discover_load_more")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(12.dp)) {
+                                            Text(
+                                                text = strings.loadMore,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

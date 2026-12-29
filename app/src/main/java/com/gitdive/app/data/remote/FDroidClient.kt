@@ -1,13 +1,12 @@
 package com.gitdive.app.data.remote
 
+import com.gitdive.app.data.core.HyperNetwork
 import kotlinx.serialization.json.Json
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Response
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
-import java.util.concurrent.TimeUnit
 
 class FDroidHeaders : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -23,18 +22,16 @@ object FDroidClient {
     const val BASE_URL = "https://f-droid.org/"
     const val REPO_BASE_URL = "https://f-droid.org/repo/"
 
-    val json = Json {
-        ignoreUnknownKeys = true
-        coerceInputValues = true
-    }
+    val json: Json get() = HyperNetwork.json
 
     fun create(baseUrl: String = BASE_URL): FDroidApiService {
-        val okHttp = OkHttpClient.Builder()
+        val okHttp = HyperNetwork.baseOkHttpBuilder(
+            connectTimeoutSec = 8,
+            readTimeoutSec = 16,
+            writeTimeoutSec = 12,
+            callTimeoutSec = 22
+        )
             .addInterceptor(FDroidHeaders())
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .callTimeout(25, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
             .build()
 
         return Retrofit.Builder()

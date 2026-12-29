@@ -20,7 +20,10 @@ object DownloadStatusCode {
 }
 
 @Serializable
-@Entity(tableName = "favorites")
+@Entity(
+    tableName = "favorites",
+    indices = [Index(value = ["addedAt"])]
+)
 data class FavoriteEntity(
     @PrimaryKey val id: String,          // "owner/repo" or "fdroid:<packageName>"
     val owner: String,
@@ -89,7 +92,10 @@ data class CollectionWithFavorites(
 )
 
 @Serializable
-@Entity(tableName = "follows")
+@Entity(
+    tableName = "follows",
+    indices = [Index(value = ["followedAt"])]
+)
 data class FollowEntity(
     @PrimaryKey val id: String,          // "owner/repo" or "fdroid:<packageName>"
     val owner: String,
@@ -103,13 +109,22 @@ data class FollowEntity(
     val followedAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "search_history")
+@Entity(
+    tableName = "search_history",
+    indices = [Index(value = ["searchedAt"])]
+)
 data class SearchHistoryEntity(
     @PrimaryKey val query: String,
     val searchedAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "download_records")
+@Entity(
+    tableName = "download_records",
+    indices = [
+        Index(value = ["startedAt"]),
+        Index(value = ["status"])
+    ]
+)
 data class DownloadRecordEntity(
     @PrimaryKey val id: String,
     val owner: String,
@@ -134,4 +149,21 @@ data class DownloadRecordEntity(
     val workId: String? = null,
     val startedAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "hyper_cache",
+    indices = [
+        Index(value = ["namespace"]),
+        Index(value = ["staleUntil"])
+    ]
+)
+data class CacheEntryEntity(
+    @PrimaryKey val cacheKey: String,
+    val namespace: String,
+    val payloadJson: String,
+    val cachedAt: Long,
+    val freshUntil: Long,
+    val staleUntil: Long,
+    val byteSize: Int
 )

@@ -73,12 +73,9 @@ class StartupAndHomeTest {
     val composeRule = createComposeRule()
 
     private lateinit var server: MockWebServer
-    private lateinit var mainExecutor: java.util.concurrent.ExecutorService
 
     @Before
     fun setUp() {
-        mainExecutor = Executors.newSingleThreadExecutor()
-        Dispatchers.setMain(mainExecutor.asCoroutineDispatcher())
         server = MockWebServer()
         server.start()
     }
@@ -86,8 +83,17 @@ class StartupAndHomeTest {
     @After
     fun tearDown() {
         server.shutdown()
-        Dispatchers.resetMain()
-        mainExecutor.shutdownNow()
+    }
+
+    private fun withTestMainDispatcher(block: suspend () -> Unit) = runBlocking {
+        val executor = Executors.newSingleThreadExecutor()
+        Dispatchers.setMain(executor.asCoroutineDispatcher())
+        try {
+            block()
+        } finally {
+            Dispatchers.resetMain()
+            executor.shutdownNow()
+        }
     }
 
     private fun createGitHubApi(readTimeoutMs: Long = 5_000L): GitHubApiService {
@@ -196,7 +202,7 @@ class StartupAndHomeTest {
     }
 
     @Test
-    fun homeViewModel_loadsRealDataFromHttpServer() = runBlocking {
+    fun homeViewModel_loadsRealDataFromHttpServer() = withTestMainDispatcher {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
@@ -226,7 +232,7 @@ class StartupAndHomeTest {
     }
 
     @Test
-    fun homePartialFailure_trendingStillLoadsWhenFeaturedFails() = runBlocking {
+    fun homePartialFailure_trendingStillLoadsWhenFeaturedFails() = withTestMainDispatcher {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
@@ -269,7 +275,7 @@ class StartupAndHomeTest {
     }
 
     @Test
-    fun trending_surfacesRateLimitAndRecoversOnRetry() = runBlocking {
+    fun trending_surfacesRateLimitAndRecoversOnRetry() = withTestMainDispatcher {
         val searchCalls = AtomicInteger(0)
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {

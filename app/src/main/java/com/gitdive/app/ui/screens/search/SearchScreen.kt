@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -31,7 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gitdive.app.AppContainer
 import com.gitdive.app.data.model.RepoCard
@@ -65,15 +68,17 @@ fun SearchScreen(
     onOpenRepo: (String, String) -> Unit
 ) {
     val vm: SearchViewModel = viewModel(factory = vmFactory {
-        SearchViewModel(container.repository, container.library)
+        SearchViewModel(container.repository, container.library, container.hyperSearch)
     })
-    val query by vm.query.collectAsState()
-    val results by vm.results.collectAsState()
-    val appsOnly by vm.scopeAppsOnly.collectAsState()
-    val sortNewest by vm.sortNewest.collectAsState()
-    val recent by vm.recentSearches.collectAsState()
-    val loadingMore by vm.loadingMore.collectAsState()
-    val total by vm.total.collectAsState()
+    val query by vm.query.collectAsStateWithLifecycle()
+    val results by vm.results.collectAsStateWithLifecycle()
+    val appsOnly by vm.scopeAppsOnly.collectAsStateWithLifecycle()
+    val sortNewest by vm.sortNewest.collectAsStateWithLifecycle()
+    val recent by vm.recentSearches.collectAsStateWithLifecycle()
+    val loadingMore by vm.loadingMore.collectAsStateWithLifecycle()
+    val canLoadMore by vm.canLoadMore.collectAsStateWithLifecycle()
+    val isRefreshing by vm.isRefreshing.collectAsStateWithLifecycle()
+    val total by vm.total.collectAsStateWithLifecycle()
 
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
@@ -85,6 +90,8 @@ fun SearchScreen(
         sortNewest = sortNewest,
         recent = recent,
         loadingMore = loadingMore,
+        canLoadMore = canLoadMore,
+        isRefreshing = isRefreshing,
         total = total,
         focusRequester = focusRequester,
         onBack = onBack,
@@ -93,7 +100,7 @@ fun SearchScreen(
         onSortChange = { vm.setSortNewest(it) },
         onPickRecent = { vm.setQuery(it); vm.search(it, fresh = true) },
         onClearRecent = { vm.clearRecent() },
-        onRetry = { vm.search(query, fresh = true) },
+        onRetry = { vm.search(query, fresh = true, forceRefresh = true) },
         onLoadMore = { vm.loadMore() },
         onOpenRepo = onOpenRepo
     )
@@ -108,6 +115,8 @@ fun SearchScreenContent(
     loadingMore: Boolean,
     total: Int,
     sortNewest: Boolean = true,
+    canLoadMore: Boolean = false,
+    isRefreshing: Boolean = false,
     focusRequester: FocusRequester? = null,
     onBack: (() -> Unit)? = null,
     onQueryChange: (String) -> Unit,
@@ -224,6 +233,16 @@ fun SearchScreenContent(
                 }
             }
         }
+        if (isRefreshing && results is UiState.Success) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .testTag("search_refreshing_bar"),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant
+            )
+        }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
 
         when (results) {
@@ -252,7 +271,23 @@ fun SearchScreenContent(
                         body = strings.emptySearchBody
                     )
                 } else {
-                    LazyColumn(contentPadding = PaddingValues(top = 10.dp, bottom = 20.dp)) {
+                    val listState = rememberLazyListState()
+                    val shouldLoadMore by remember(results.data.size, canLoadMore, loadingMore, isRefreshing) {
+                        derivedStateOf {
+                            if (!canLoadMore || loadingMore || isRefreshing) return@derivedStateOf false
+                            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                            lastVisible >= (results.data.size - 4).coerceAtLeast(0)
+                        }
+                    }
+                    LaunchedEffect(shouldLoadMore) {
+                        if (shouldLoadMore) onLoadMore()
+                    }
+
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(top = 10.dp, bottom = 20.dp),
+                        modifier = Modifier.testTag("search_results_list")
+                    ) {
                         if (total > 0) {
                             item(key = "results-count") {
                                 Text(
@@ -264,15 +299,19 @@ fun SearchScreenContent(
                                 )
                             }
                         }
-                        items(results.data, key = { it.id }) { card ->
+                        items(
+                            items = results.data,
+                            key = { it.id },
+                            contentType = { "repo_card" }
+                        ) { card ->
                             RepoCardItem(card = card) {
                                 onOpenRepo(card.owner, card.repo)
                             }
                         }
                         if (loadingMore) {
-                            item { LoadingBox(Modifier.height(80.dp)) }
-                        } else if (results.data.size < total) {
-                            item {
+                            item(key = "loading-more") { LoadingBox(Modifier.height(80.dp)) }
+                        } else if (canLoadMore || results.data.size < total) {
+                            item(key = "load-more-button") {
                                 Surface(
                                     onClick = onLoadMore,
                                     shape = RoundedCornerShape(14.dp),
@@ -281,6 +320,7 @@ fun SearchScreenContent(
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp, vertical = 10.dp)
                                         .heightIn(min = 48.dp)
+                                        .testTag("search_load_more")
                                 ) {
                                     Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(12.dp)) {
                                         Text(
