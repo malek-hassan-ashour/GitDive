@@ -2,6 +2,7 @@ package com.gitdive.app.ui.screens.repo
 
 import android.content.Intent
 import android.net.Uri
+import android.text.Spanned
 import android.text.method.LinkMovementMethod
 import android.widget.TextView
 import android.widget.Toast
@@ -57,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -116,6 +118,7 @@ import com.gitdive.app.util.ApkSecurityScanner
 import com.gitdive.app.util.OfflineTranslator
 import com.gitdive.app.util.ScreenshotExtractor
 import com.gitdive.app.util.TranslationResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -159,13 +162,16 @@ fun RepoDetailScreen(
                 ScreenshotExtractor.fetchFastlaneScreenshots(container.gitHubApi, d.card.owner, d.card.repo)
             }
         } else emptyList()
+        // README scanning is regex + markdown work over a whole document: keep it off the main thread.
         val fromReadme = if (isGitHub) {
-            ScreenshotExtractor.extractFromReadme(
-                markdown = d.readme,
-                owner = d.card.owner,
-                repo = d.card.repo,
-                defaultBranch = d.card.defaultBranch.ifBlank { "main" }
-            )
+            withContext(Dispatchers.Default) {
+                ScreenshotExtractor.extractFromReadme(
+                    markdown = d.readme,
+                    owner = d.card.owner,
+                    repo = d.card.repo,
+                    defaultBranch = d.card.defaultBranch.ifBlank { "main" }
+                )
+            }
         } else emptyList()
         screenshots = (fastlane + fromReadme).distinct().take(12)
     }
@@ -1337,6 +1343,20 @@ private fun MarkdownBlock(markdown: String) {
             .build()
     }
 
+    // Parsing a README is CPU work (spans, links, code blocks): do it on Dispatchers.Default and
+    // only when the text changes, so opening a repo never blocks a frame on Markwon.
+    val parsed by produceState<Spanned?>(initialValue = null, markdown) {
+        value = withContext(Dispatchers.Default) {
+            try {
+                markwon.parse(markdown.take(60_000))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
     AndroidView(
         modifier = Modifier
             .fillMaxWidth()
@@ -1351,9 +1371,10 @@ private fun MarkdownBlock(markdown: String) {
         update = { tv ->
             tv.setTextColor(textColor)
             tv.setLinkTextColor(linkColor)
-            if (tv.tag != markdown) {
-                tv.tag = markdown
-                markwon.setMarkdown(tv, markdown.take(60_000))
+            val rendered = parsed ?: return@update
+            if (tv.tag != rendered) {
+                tv.tag = rendered
+                Markwon.setParsedMarkdown(tv, rendered)
             }
         }
     )
