@@ -1220,7 +1220,14 @@ class AppRepository(
                     cachedAtMs = System.currentTimeMillis()
                 )
                 if (snapshot.featured == null && snapshot.trending.isEmpty()) {
-                    (featured.exceptionOrNull() ?: trending.exceptionOrNull())?.let { throw it }
+                    val featuredError = featured.exceptionOrNull()
+                    val trendingError = trending.exceptionOrNull()
+                    // A rate limit is the actionable message when either provider hit one, so it
+                    // wins over a plain provider error from the other section.
+                    val rateLimited = featuredError is AppException.RateLimit ||
+                        trendingError is AppException.RateLimit
+                    if (rateLimited) throw AppException.RateLimit()
+                    (featuredError ?: trendingError)?.let { throw it }
                 }
                 snapshot
             }
