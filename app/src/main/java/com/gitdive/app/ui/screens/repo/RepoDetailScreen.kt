@@ -1343,12 +1343,14 @@ private fun MarkdownBlock(markdown: String) {
             .build()
     }
 
-    // Parsing a README is CPU work (spans, links, code blocks): do it on Dispatchers.Default and
-    // only when the text changes, so opening a repo never blocks a frame on Markwon.
-    val parsed by produceState<Spanned?>(initialValue = null, markdown) {
+    // Parsing and rendering a README is CPU work (spans, links, code blocks): do it on
+    // Dispatchers.Default and only when the text changes, so opening a repo never blocks a
+    // frame on Markwon.
+    val rendered by produceState<Spanned?>(initialValue = null, markdown) {
         value = withContext(Dispatchers.Default) {
             try {
-                markwon.parse(markdown.take(60_000))
+                val node = markwon.parse(markdown.take(60_000)) ?: return@withContext null
+                markwon.render(node)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -1371,10 +1373,10 @@ private fun MarkdownBlock(markdown: String) {
         update = { tv ->
             tv.setTextColor(textColor)
             tv.setLinkTextColor(linkColor)
-            val rendered = parsed ?: return@update
-            if (tv.tag != rendered) {
-                tv.tag = rendered
-                Markwon.setParsedMarkdown(tv, rendered)
+            val text = rendered ?: return@update
+            if (tv.tag != text) {
+                tv.tag = text
+                tv.text = text
             }
         }
     )
