@@ -13,7 +13,15 @@ import kotlinx.serialization.Serializable
 
 enum class ContentKind { APP, PROJECT, UNKNOWN }
 enum class ContentState { READY, RELEASE, SOURCE, UNKNOWN }
-enum class RepoSource { GITHUB, FDROID, BOTH }
+enum class RepoSource {
+    GITHUB,
+    FDROID,
+    IZZYONDROID,
+    CODEBERG,
+    FORGEJO,
+    GITEA,
+    BOTH
+}
 
 enum class DiscoverWindow {
     JUST_NOW,

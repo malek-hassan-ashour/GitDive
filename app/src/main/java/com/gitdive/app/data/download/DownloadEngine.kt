@@ -11,6 +11,9 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.gitdive.app.data.LibraryRepository
+import com.gitdive.app.data.download.InstallMethod
+import com.gitdive.app.data.download.SilentInstallResult
+import com.gitdive.app.data.download.SilentInstaller
 import com.gitdive.app.data.local.SettingsStore
 import com.gitdive.app.data.local.db.DownloadRecordEntity
 import com.gitdive.app.data.local.db.DownloadStatusCode
@@ -234,6 +237,33 @@ class DownloadEngine(
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    /**
+     * Installs a verified APK using the user's preferred method (Shizuku / Root / System),
+     * falling back automatically to the system installer if privileged installation is unavailable.
+     */
+    suspend fun installWithPreferredMethod(record: DownloadRecordEntity): SilentInstallResult {
+        val method = settings.current().installMethod
+        if (method == InstallMethod.SYSTEM) {
+            return if (openVerified(record)) {
+                SilentInstallResult.Success(InstallMethod.SYSTEM, "Opened system installer")
+            } else {
+                SilentInstallResult.Failed("Could not open system installer")
+            }
+        }
+        return when (val result = SilentInstaller.installVerified(context, record, method)) {
+            is SilentInstallResult.Success -> result
+            is SilentInstallResult.FallbackToSystem -> {
+                val opened = openVerified(record)
+                if (opened) {
+                    SilentInstallResult.FallbackToSystem(result.reason)
+                } else {
+                    SilentInstallResult.Failed(result.reason)
+                }
+            }
+            is SilentInstallResult.Failed -> result
         }
     }
 }

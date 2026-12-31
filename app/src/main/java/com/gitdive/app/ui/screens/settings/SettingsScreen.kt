@@ -83,11 +83,20 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gitdive.app.AppContainer
 import com.gitdive.app.BuildConfig
+import com.gitdive.app.data.download.InstallMethod
+import com.gitdive.app.data.download.SilentInstaller
 import com.gitdive.app.data.local.AccentPalette
 import com.gitdive.app.data.local.AppLanguage
 import com.gitdive.app.data.local.AppSettings
 import com.gitdive.app.data.local.StorageLocation
 import com.gitdive.app.data.local.ThemeMode
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import com.gitdive.app.ui.AppStrings
 import com.gitdive.app.ui.LocalAppStrings
 import com.gitdive.app.ui.components.AppCard
@@ -124,8 +133,15 @@ fun SettingsScreen(
     val vm: SettingsViewModel = viewModel(factory = vmFactory { SettingsViewModel(container) })
     val settings by vm.settings.collectAsState()
     val tokenField by vm.tokenField.collectAsState()
+    val cloudIndexUrlField by vm.cloudIndexUrlField.collectAsState()
+    val syncGistIdField by vm.syncGistIdField.collectAsState()
     val cacheCount by vm.cacheCount.collectAsState()
     val savedTick by vm.savedTick.collectAsState()
+    val shizukuAvailable by vm.shizukuAvailable.collectAsState()
+    val shizukuGranted by vm.shizukuGranted.collectAsState()
+    val rootAvailable by vm.rootAvailable.collectAsState()
+    val cloudIndexLoading by vm.cloudIndexLoading.collectAsState()
+    val syncBusy by vm.syncBusy.collectAsState()
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -174,6 +190,46 @@ fun SettingsScreen(
         }
     }
 
+    val obtainiumExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val json = vm.exportObtainiumJson()
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                Toast.makeText(context, strings.obtainiumExportDone, Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, strings.errorGeneric, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val obtainiumImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val text = context.contentResolver.openInputStream(uri)?.use { input ->
+                    input.bufferedReader(Charsets.UTF_8).readText()
+                } ?: error("Empty file")
+                vm.importObtainiumJson(text)
+            }.onSuccess { count ->
+                Toast.makeText(
+                    context,
+                    strings.obtainiumImportDone.format(count),
+                    Toast.LENGTH_LONG
+                ).show()
+            }.onFailure {
+                Toast.makeText(context, strings.importFailed, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     LaunchedEffect(savedTick) {
         if (savedTick) {
             delay(1500)
@@ -196,12 +252,19 @@ fun SettingsScreen(
     SettingsScreenContent(
         settings = settings ?: AppSettings(),
         tokenField = tokenField,
+        cloudIndexUrlField = cloudIndexUrlField,
+        syncGistIdField = syncGistIdField,
         tokenInvalid = tokenInvalid,
         savedTick = savedTick,
         cacheCount = cacheCount,
         apiCalls = container.repository.callsThisHour(),
         cacheCleared = cacheCleared,
         historyCleared = historyCleared,
+        shizukuAvailable = shizukuAvailable,
+        shizukuGranted = shizukuGranted,
+        rootAvailable = rootAvailable,
+        cloudIndexLoading = cloudIndexLoading,
+        syncBusy = syncBusy,
         onBack = onBack,
         onThemeChange = { vm.setTheme(it) },
         onAccentChange = { vm.setAccentPalette(it) },
@@ -214,16 +277,62 @@ fun SettingsScreen(
         onSaveToken = {
             tokenInvalid = !vm.saveToken(tokenField)
         },
+        onCloudIndexUrlChange = { vm.cloudIndexUrlField.value = it },
+        onSaveCloudIndex = {
+            vm.saveAndLoadCloudIndex(cloudIndexUrlField) { result ->
+                result.onSuccess { count ->
+                    if (cloudIndexUrlField.isNotBlank()) {
+                        Toast.makeText(context, strings.cloudIndexLoaded.format(count), Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, strings.actionSaved, Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure {
+                    Toast.makeText(context, strings.cloudIndexInvalidUrl, Toast.LENGTH_SHORT).show()
+                }
+            }
+        },
         onClearCache = {
             vm.clearCache()
             cacheCleared = true
         },
         onWifiOnlyChange = { vm.setWifiOnly(it) },
         onVerifyChecksumsChange = { vm.setVerifyChecksums(it) },
+        onAutoUpdateCheckChange = { vm.setAutoUpdateCheck(it) },
+        onInstallMethodChange = { vm.setInstallMethod(it) },
+        onRequestShizuku = {
+            SilentInstaller.requestShizukuPermission()
+            vm.refreshInstallerCapabilities()
+        },
         onStorageChange = { vm.setStorageLocation(it) },
         onClearHistory = { vm.clearHistory { historyCleared = true } },
         onExportLibrary = { exportLauncher.launch("gitdive-library.json") },
-        onImportLibrary = { importLauncher.launch(arrayOf("application/json", "text/plain")) }
+        onImportLibrary = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
+        onExportObtainium = { obtainiumExportLauncher.launch("gitdive-obtainium.json") },
+        onImportObtainium = { obtainiumImportLauncher.launch(arrayOf("application/json", "text/plain")) },
+        onSyncGistIdChange = { vm.syncGistIdField.value = it },
+        onSyncPush = {
+            if ((settings?.token).isNullOrBlank()) {
+                Toast.makeText(context, strings.syncNeedsToken, Toast.LENGTH_SHORT).show()
+            } else {
+                vm.pushToSecretGist { res ->
+                    res.onSuccess {
+                        Toast.makeText(context, strings.syncPushDone, Toast.LENGTH_SHORT).show()
+                    }.onFailure {
+                        Toast.makeText(context, strings.syncFailed, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        },
+        onSyncPull = {
+            vm.pullFromSecretGist(syncGistIdField) { res ->
+                res.onSuccess { imported ->
+                    val total = imported.favoritesImported + imported.collectionsImported
+                    Toast.makeText(context, strings.syncPullDone.format(total), Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(context, strings.syncFailed, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     )
 }
 
@@ -231,12 +340,19 @@ fun SettingsScreen(
 fun SettingsScreenContent(
     settings: AppSettings,
     tokenField: String,
+    cloudIndexUrlField: String = "",
+    syncGistIdField: String = "",
     tokenInvalid: Boolean,
     savedTick: Boolean,
     cacheCount: Int,
     apiCalls: Int,
     cacheCleared: Boolean,
     historyCleared: Boolean,
+    shizukuAvailable: Boolean = false,
+    shizukuGranted: Boolean = false,
+    rootAvailable: Boolean = false,
+    cloudIndexLoading: Boolean = false,
+    syncBusy: Boolean = false,
     initialPage: SettingsPage = SettingsPage.HUB,
     onBack: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
@@ -245,13 +361,23 @@ fun SettingsScreenContent(
     onLanguageChange: (AppLanguage) -> Unit,
     onTokenChange: (String) -> Unit,
     onSaveToken: () -> Unit,
+    onCloudIndexUrlChange: (String) -> Unit = {},
+    onSaveCloudIndex: () -> Unit = {},
     onClearCache: () -> Unit,
     onWifiOnlyChange: (Boolean) -> Unit,
     onVerifyChecksumsChange: (Boolean) -> Unit,
+    onAutoUpdateCheckChange: (Boolean) -> Unit = {},
+    onInstallMethodChange: (InstallMethod) -> Unit = {},
+    onRequestShizuku: () -> Unit = {},
     onStorageChange: (StorageLocation) -> Unit,
     onClearHistory: () -> Unit,
     onExportLibrary: () -> Unit,
-    onImportLibrary: () -> Unit
+    onImportLibrary: () -> Unit,
+    onExportObtainium: () -> Unit = {},
+    onImportObtainium: () -> Unit = {},
+    onSyncGistIdChange: (String) -> Unit = {},
+    onSyncPush: () -> Unit = {},
+    onSyncPull: () -> Unit = {}
 ) {
     val strings = LocalAppStrings.current
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -341,6 +467,8 @@ fun SettingsScreenContent(
                     )
                     SettingsPage.NETWORK -> NetworkPage(
                         tokenField = tokenField,
+                        cloudIndexUrlField = cloudIndexUrlField,
+                        cloudIndexLoading = cloudIndexLoading,
                         tokenInvalid = tokenInvalid,
                         savedTick = savedTick,
                         cacheCount = cacheCount,
@@ -349,21 +477,36 @@ fun SettingsScreenContent(
                         strings = strings,
                         onTokenChange = onTokenChange,
                         onSaveToken = onSaveToken,
+                        onCloudIndexUrlChange = onCloudIndexUrlChange,
+                        onSaveCloudIndex = onSaveCloudIndex,
                         onClearCache = onClearCache
                     )
                     SettingsPage.DOWNLOADS -> DownloadsSettingsPage(
                         settings = settings,
+                        shizukuAvailable = shizukuAvailable,
+                        shizukuGranted = shizukuGranted,
+                        rootAvailable = rootAvailable,
                         strings = strings,
                         onWifiOnlyChange = onWifiOnlyChange,
                         onVerifyChecksumsChange = onVerifyChecksumsChange,
+                        onAutoUpdateCheckChange = onAutoUpdateCheckChange,
+                        onInstallMethodChange = onInstallMethodChange,
+                        onRequestShizuku = onRequestShizuku,
                         onStorageChange = onStorageChange
                     )
                     SettingsPage.DATA -> DataPage(
                         historyCleared = historyCleared,
+                        syncGistIdField = syncGistIdField,
+                        syncBusy = syncBusy,
                         strings = strings,
                         onClearHistory = onClearHistory,
                         onExportLibrary = onExportLibrary,
-                        onImportLibrary = onImportLibrary
+                        onImportLibrary = onImportLibrary,
+                        onExportObtainium = onExportObtainium,
+                        onImportObtainium = onImportObtainium,
+                        onSyncGistIdChange = onSyncGistIdChange,
+                        onSyncPush = onSyncPush,
+                        onSyncPull = onSyncPull
                     )
                     SettingsPage.ABOUT -> AboutPage(strings = strings)
                 }
@@ -792,6 +935,8 @@ private fun LanguageOptionCard(
 @Composable
 private fun NetworkPage(
     tokenField: String,
+    cloudIndexUrlField: String,
+    cloudIndexLoading: Boolean,
     tokenInvalid: Boolean,
     savedTick: Boolean,
     cacheCount: Int,
@@ -800,8 +945,62 @@ private fun NetworkPage(
     strings: AppStrings,
     onTokenChange: (String) -> Unit,
     onSaveToken: () -> Unit,
+    onCloudIndexUrlChange: (String) -> Unit,
+    onSaveCloudIndex: () -> Unit,
     onClearCache: () -> Unit
 ) {
+    AppCard(shape = RoundedCornerShape(18.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.Public,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = strings.cloudIndexTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = strings.cloudIndexDesc,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = cloudIndexUrlField,
+                onValueChange = onCloudIndexUrlChange,
+                placeholder = { Text(strings.cloudIndexUrlHint) },
+                singleLine = true,
+                shape = RoundedCornerShape(13.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("cloud_index_url_input")
+            )
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = onSaveCloudIndex,
+                enabled = !cloudIndexLoading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("save_cloud_index_button")
+            ) {
+                if (cloudIndexLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Text(strings.actionSave, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
     AppCard(shape = RoundedCornerShape(18.dp)) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
@@ -932,9 +1131,15 @@ private fun NetworkPage(
 @Composable
 private fun DownloadsSettingsPage(
     settings: AppSettings,
+    shizukuAvailable: Boolean,
+    shizukuGranted: Boolean,
+    rootAvailable: Boolean,
     strings: AppStrings,
     onWifiOnlyChange: (Boolean) -> Unit,
     onVerifyChecksumsChange: (Boolean) -> Unit,
+    onAutoUpdateCheckChange: (Boolean) -> Unit,
+    onInstallMethodChange: (InstallMethod) -> Unit,
+    onRequestShizuku: () -> Unit,
     onStorageChange: (StorageLocation) -> Unit
 ) {
     AppCard(shape = RoundedCornerShape(18.dp)) {
@@ -957,6 +1162,77 @@ private fun DownloadsSettingsPage(
                 onCheckedChange = onVerifyChecksumsChange,
                 testTag = "verify_checksums_switch"
             )
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 10.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+            )
+            ToggleRow(
+                title = strings.autoUpdateCheckTitle,
+                subtitle = strings.autoUpdateCheckDesc,
+                checked = settings.autoUpdateCheck,
+                onCheckedChange = onAutoUpdateCheckChange,
+                testTag = "auto_update_check_switch"
+            )
+        }
+    }
+
+    // Silent Installer Method Selector (System / Shizuku / Root)
+    AppCard(shape = RoundedCornerShape(18.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = strings.installMethodTitle,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(6.dp))
+            InstallMethod.entries.forEach { method ->
+                val label = when (method) {
+                    InstallMethod.SYSTEM -> strings.installSystem
+                    InstallMethod.SHIZUKU -> strings.installShizuku
+                    InstallMethod.ROOT -> strings.installRoot
+                }
+                val statusHint = when (method) {
+                    InstallMethod.SYSTEM -> null
+                    InstallMethod.SHIZUKU -> if (shizukuGranted) strings.shizukuConnected else strings.shizukuUnavailable
+                    InstallMethod.ROOT -> if (rootAvailable) strings.rootAvailable else strings.rootUnavailable
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onInstallMethodChange(method) }
+                        .padding(vertical = 6.dp)
+                        .testTag("install_method_${method.name.lowercase()}"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = settings.installMethod == method,
+                        onClick = { onInstallMethodChange(method) }
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(label, style = MaterialTheme.typography.bodyMedium)
+                        if (statusHint != null) {
+                            Text(
+                                text = statusHint,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+            if (shizukuAvailable && !shizukuGranted) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onRequestShizuku,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("request_shizuku_button")
+                ) {
+                    Text(strings.shizukuGrant)
+                }
+            }
         }
     }
 
@@ -1003,10 +1279,17 @@ private fun DownloadsSettingsPage(
 @Composable
 private fun DataPage(
     historyCleared: Boolean,
+    syncGistIdField: String,
+    syncBusy: Boolean,
     strings: AppStrings,
     onClearHistory: () -> Unit,
     onExportLibrary: () -> Unit,
-    onImportLibrary: () -> Unit
+    onImportLibrary: () -> Unit,
+    onExportObtainium: () -> Unit,
+    onImportObtainium: () -> Unit,
+    onSyncGistIdChange: (String) -> Unit,
+    onSyncPush: () -> Unit,
+    onSyncPull: () -> Unit
 ) {
     AppCard(shape = RoundedCornerShape(18.dp)) {
         Column(
@@ -1031,6 +1314,100 @@ private fun DataPage(
                 onClick = onImportLibrary,
                 testTag = "import_library_button"
             )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            DataActionRow(
+                icon = Icons.Rounded.FileUpload,
+                label = strings.exportObtainium,
+                onClick = onExportObtainium,
+                testTag = "export_obtainium_button"
+            )
+            DataActionRow(
+                icon = Icons.Rounded.FileDownload,
+                label = strings.importObtainium,
+                onClick = onImportObtainium,
+                testTag = "import_obtainium_button"
+            )
+        }
+    }
+
+    // Free Cloud Sync via GitHub Secret Gist API
+    AppCard(shape = RoundedCornerShape(18.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.CloudSync,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = strings.cloudSyncTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = strings.cloudSyncDesc,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = syncGistIdField,
+                onValueChange = onSyncGistIdChange,
+                placeholder = { Text(strings.syncGistIdHint) },
+                singleLine = true,
+                shape = RoundedCornerShape(13.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("sync_gist_id_input")
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onSyncPush,
+                    enabled = !syncBusy,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("sync_gist_push_button")
+                ) {
+                    if (syncBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            Icons.Rounded.CloudUpload,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.syncPush, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                OutlinedButton(
+                    onClick = onSyncPull,
+                    enabled = !syncBusy && syncGistIdField.isNotBlank(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("sync_gist_pull_button")
+                ) {
+                    Icon(
+                        Icons.Rounded.CloudDone,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.syncPull, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
     }
 }

@@ -187,8 +187,82 @@ data class AppStrings(
     val notifPermissionTitle: String,
     val notifPermissionBody: String,
     val notifPermissionAction: String,
-    val turboParallelLabel: String
+    val turboParallelLabel: String,
+    val abiRecommendedForDevice: String,
+    val abiIncompatible: String,
+    val abiSkippedSidecar: String,
+    val abiDeviceLabel: String,
+    val cloudIndexTitle: String,
+    val cloudIndexDesc: String,
+    val extras: AppExtraStrings = ArabicExtraStrings
 ) {
+    val sourceIzzyOnDroid: String get() = extras.sourceIzzyOnDroid
+    val sourceCodeberg: String get() = extras.sourceCodeberg
+    val sourceForgejo: String get() = extras.sourceForgejo
+    val sourceGitea: String get() = extras.sourceGitea
+    val updatesAvailableTitle: String get() = extras.updatesAvailableTitle
+    val updatesAvailableCount: String get() = extras.updatesAvailableCount
+    val updatesSection: String get() = extras.updatesSection
+    val checkUpdates: String get() = extras.checkUpdates
+    val checkingUpdates: String get() = extras.checkingUpdates
+    val updateAll: String get() = extras.updateAll
+    val updateAllQueued: String get() = extras.updateAllQueued
+    val noUpdates: String get() = extras.noUpdates
+    val autoUpdateCheckTitle: String get() = extras.autoUpdateCheckTitle
+    val autoUpdateCheckDesc: String get() = extras.autoUpdateCheckDesc
+    val installMethodTitle: String get() = extras.installMethodTitle
+    val installSystem: String get() = extras.installSystem
+    val installShizuku: String get() = extras.installShizuku
+    val installRoot: String get() = extras.installRoot
+    val shizukuGrant: String get() = extras.shizukuGrant
+    val shizukuConnected: String get() = extras.shizukuConnected
+    val shizukuUnavailable: String get() = extras.shizukuUnavailable
+    val rootAvailable: String get() = extras.rootAvailable
+    val rootUnavailable: String get() = extras.rootUnavailable
+    val silentFallbackNotice: String get() = extras.silentFallbackNotice
+    val exportObtainium: String get() = extras.exportObtainium
+    val importObtainium: String get() = extras.importObtainium
+    val obtainiumExportDone: String get() = extras.obtainiumExportDone
+    val obtainiumImportDone: String get() = extras.obtainiumImportDone
+    val securityCardTitle: String get() = extras.securityCardTitle
+    val permissionsTitle: String get() = extras.permissionsTitle
+    val noDangerousPermissions: String get() = extras.noDangerousPermissions
+    val exodusTrackersTitle: String get() = extras.exodusTrackersTitle
+    val exodusNoTrackers: String get() = extras.exodusNoTrackers
+    val exodusNotFound: String get() = extras.exodusNotFound
+    val riskLow: String get() = extras.riskLow
+    val riskMedium: String get() = extras.riskMedium
+    val riskHigh: String get() = extras.riskHigh
+    val inspectPermissions: String get() = extras.inspectPermissions
+    val issuesTitle: String get() = extras.issuesTitle
+    val issueReplyHint: String get() = extras.issueReplyHint
+    val sendReply: String get() = extras.sendReply
+    val replyPosted: String get() = extras.replyPosted
+    val replyNeedsToken: String get() = extras.replyNeedsToken
+    val noIssues: String get() = extras.noIssues
+    val openIssuesTab: String get() = extras.openIssuesTab
+    val closedIssuesTab: String get() = extras.closedIssuesTab
+    val commentsCount: String get() = extras.commentsCount
+    val closeLabel: String get() = extras.closeLabel
+    val cloudSyncTitle: String get() = extras.cloudSyncTitle
+    val cloudSyncDesc: String get() = extras.cloudSyncDesc
+    val syncPush: String get() = extras.syncPush
+    val syncPull: String get() = extras.syncPull
+    val syncGistIdHint: String get() = extras.syncGistIdHint
+    val syncPushDone: String get() = extras.syncPushDone
+    val syncPullDone: String get() = extras.syncPullDone
+    val syncNeedsToken: String get() = extras.syncNeedsToken
+    val syncFailed: String get() = extras.syncFailed
+    val screenshotsTitle: String get() = extras.screenshotsTitle
+    val translateToArabic: String get() = extras.translateToArabic
+    val translateToEnglish: String get() = extras.translateToEnglish
+    val showOriginal: String get() = extras.showOriginal
+    val translating: String get() = extras.translating
+    val translationUnavailable: String get() = extras.translationUnavailable
+    val cloudIndexUrlHint: String get() = extras.cloudIndexUrlHint
+    val cloudIndexLoaded: String get() = extras.cloudIndexLoaded
+    val cloudIndexInvalidUrl: String get() = extras.cloudIndexInvalidUrl
+
     fun relative(iso: String?): String {
         val parts = com.gitdive.app.util.Fmt.relativeParts(iso) ?: return ""
         val (n, unit) = parts
@@ -201,6 +275,213 @@ data class AppStrings(
         }
     }
 }
+
+data class AppExtraStrings(
+    val sourceIzzyOnDroid: String,
+    val sourceCodeberg: String,
+    val sourceForgejo: String,
+    val sourceGitea: String,
+    val updatesAvailableTitle: String,
+    val updatesAvailableCount: String,
+    val updatesSection: String,
+    val checkUpdates: String,
+    val checkingUpdates: String,
+    val updateAll: String,
+    val updateAllQueued: String,
+    val noUpdates: String,
+    val autoUpdateCheckTitle: String,
+    val autoUpdateCheckDesc: String,
+    val installMethodTitle: String,
+    val installSystem: String,
+    val installShizuku: String,
+    val installRoot: String,
+    val shizukuGrant: String,
+    val shizukuConnected: String,
+    val shizukuUnavailable: String,
+    val rootAvailable: String,
+    val rootUnavailable: String,
+    val silentFallbackNotice: String,
+    val exportObtainium: String,
+    val importObtainium: String,
+    val obtainiumExportDone: String,
+    val obtainiumImportDone: String,
+    val securityCardTitle: String,
+    val permissionsTitle: String,
+    val noDangerousPermissions: String,
+    val exodusTrackersTitle: String,
+    val exodusNoTrackers: String,
+    val exodusNotFound: String,
+    val riskLow: String,
+    val riskMedium: String,
+    val riskHigh: String,
+    val inspectPermissions: String,
+    val issuesTitle: String,
+    val issueReplyHint: String,
+    val sendReply: String,
+    val replyPosted: String,
+    val replyNeedsToken: String,
+    val noIssues: String,
+    val openIssuesTab: String,
+    val closedIssuesTab: String,
+    val commentsCount: String,
+    val closeLabel: String,
+    val cloudSyncTitle: String,
+    val cloudSyncDesc: String,
+    val syncPush: String,
+    val syncPull: String,
+    val syncGistIdHint: String,
+    val syncPushDone: String,
+    val syncPullDone: String,
+    val syncNeedsToken: String,
+    val syncFailed: String,
+    val screenshotsTitle: String,
+    val translateToArabic: String,
+    val translateToEnglish: String,
+    val showOriginal: String,
+    val translating: String,
+    val translationUnavailable: String,
+    val cloudIndexUrlHint: String,
+    val cloudIndexLoaded: String,
+    val cloudIndexInvalidUrl: String
+)
+
+private val ArabicExtraStrings = AppExtraStrings(
+    sourceIzzyOnDroid = "IzzyOnDroid",
+    sourceCodeberg = "Codeberg",
+    sourceForgejo = "Forgejo",
+    sourceGitea = "Gitea",
+    updatesAvailableTitle = "تحديثات متاحة للتطبيقات",
+    updatesAvailableCount = "يوجد %d تحديث جديد جاهز للتحميل",
+    updatesSection = "التحديثات المتاحة",
+    checkUpdates = "فحص التحديثات",
+    checkingUpdates = "جار الفحص…",
+    updateAll = "تحديث الكل",
+    updateAllQueued = "تمت إضافة %d تحديث إلى قائمة التنزيل",
+    noUpdates = "جميع تطبيقاتك المتابَعة محدّثة",
+    autoUpdateCheckTitle = "الفحص التلقائي للتحديثات",
+    autoUpdateCheckDesc = "يفحص التطبيقات المثبتة كل 12 ساعة عبر WorkManager ويرسل إشعاراً عند توفر تحديث.",
+    installMethodTitle = "طريقة التثبيت",
+    installSystem = "مثبت النظام",
+    installShizuku = "Shizuku (صامت)",
+    installRoot = "Root (صامت)",
+    shizukuGrant = "منح صلاحية Shizuku",
+    shizukuConnected = "Shizuku متصل ومصرّح به",
+    shizukuUnavailable = "Shizuku غير مشغّل أو غير مثبت",
+    rootAvailable = "صلاحيات Root متاحة",
+    rootUnavailable = "صلاحيات Root غير متاحة",
+    silentFallbackNotice = "تم التحويل تلقائياً إلى مثبت النظام الافتراضي",
+    exportObtainium = "تصدير بصيغة Obtainium JSON",
+    importObtainium = "استيراد من Obtainium JSON",
+    obtainiumExportDone = "تم تصدير قائمة Obtainium بنجاح",
+    obtainiumImportDone = "تم استيراد %d تطبيق من Obtainium",
+    securityCardTitle = "بطاقة الأمان والخصوصية",
+    permissionsTitle = "تحليل الأذونات الخطيرة (محلي)",
+    noDangerousPermissions = "لا توجد أذونات عالية الخطورة في هذا الملف",
+    exodusTrackersTitle = "تقرير أدوات التتبع (Exodus Privacy)",
+    exodusNoTrackers = "لا توجد أدوات تتبع معروفة",
+    exodusNotFound = "لا يتوفر تقرير Exodus لهذا التطبيق حالياً",
+    riskLow = "منخفض الخطورة",
+    riskMedium = "متوسط الخطورة",
+    riskHigh = "مرتفع الخطورة",
+    inspectPermissions = "فحص الأذونات",
+    issuesTitle = "المشكلات والمناقشات",
+    issueReplyHint = "اكتب ردك على GitHub…",
+    sendReply = "إرسال الرد",
+    replyPosted = "تم نشر الرد بنجاح",
+    replyNeedsToken = "أضف رمز وصول GitHub من الإعدادات للرد على المشكلات",
+    noIssues = "لا توجد مشكلات في هذا التبويب",
+    openIssuesTab = "مفتوحة",
+    closedIssuesTab = "مغلقة",
+    commentsCount = "%d تعليق",
+    closeLabel = "إغلاق",
+    cloudSyncTitle = "مزامنة سحابية مجانية (Secret Gist)",
+    cloudSyncDesc = "احفظ واستعد مفضلاتك ومتابعاتك عبر GitHub Secret Gist مجاناً وبدون سيرفر.",
+    syncPush = "رفع النسخة الاحتياطية",
+    syncPull = "استعادة من Gist",
+    syncGistIdHint = "معرّف Gist (يُملأ تلقائياً عند الرفع)",
+    syncPushDone = "تمت المزامنة إلى Secret Gist بنجاح",
+    syncPullDone = "تمت الاستعادة (%d عنصر)",
+    syncNeedsToken = "يتطلب رمز وصول GitHub بصلاحية gist",
+    syncFailed = "تعذرت المزامنة مع GitHub Gist",
+    screenshotsTitle = "لقطات الشاشة",
+    translateToArabic = "ترجمة للعربية (بدون إنترنت)",
+    translateToEnglish = "Translate to English",
+    showOriginal = "إظهار النص الأصلي",
+    translating = "جار الترجمة…",
+    translationUnavailable = "تعذر تحميل نموذج الترجمة المحلية حالياً",
+    cloudIndexUrlHint = "https://USER.github.io/REPO/index.json.gz",
+    cloudIndexLoaded = "تم تحميل الفهرس السحابي (%d تطبيق)",
+    cloudIndexInvalidUrl = "أدخل رابط HTTPS صحيح ينتهي بـ index.json.gz أو index.json"
+)
+
+private val EnglishExtraStrings = AppExtraStrings(
+    sourceIzzyOnDroid = "IzzyOnDroid",
+    sourceCodeberg = "Codeberg",
+    sourceForgejo = "Forgejo",
+    sourceGitea = "Gitea",
+    updatesAvailableTitle = "App updates available",
+    updatesAvailableCount = "%d new update(s) ready to download",
+    updatesSection = "Available updates",
+    checkUpdates = "Check for updates",
+    checkingUpdates = "Checking…",
+    updateAll = "Update all",
+    updateAllQueued = "Queued %d update(s) for download",
+    noUpdates = "All followed apps are up to date",
+    autoUpdateCheckTitle = "Automatic update checks",
+    autoUpdateCheckDesc = "Checks installed followed apps every 12 hours via WorkManager and sends notifications.",
+    installMethodTitle = "Install method",
+    installSystem = "System installer",
+    installShizuku = "Shizuku (silent)",
+    installRoot = "Root (silent)",
+    shizukuGrant = "Grant Shizuku permission",
+    shizukuConnected = "Shizuku connected & granted",
+    shizukuUnavailable = "Shizuku is not running or not installed",
+    rootAvailable = "Root access available",
+    rootUnavailable = "Root access unavailable",
+    silentFallbackNotice = "Fell back to the system installer",
+    exportObtainium = "Export Obtainium JSON",
+    importObtainium = "Import Obtainium JSON",
+    obtainiumExportDone = "Obtainium list exported",
+    obtainiumImportDone = "Imported %d app(s) from Obtainium",
+    securityCardTitle = "Security & privacy card",
+    permissionsTitle = "Dangerous permissions (local scan)",
+    noDangerousPermissions = "No high-risk permissions detected in this APK",
+    exodusTrackersTitle = "Tracker report (Exodus Privacy)",
+    exodusNoTrackers = "No known trackers found",
+    exodusNotFound = "No Exodus report available for this package yet",
+    riskLow = "Low risk",
+    riskMedium = "Medium risk",
+    riskHigh = "High risk",
+    inspectPermissions = "Inspect permissions",
+    issuesTitle = "Issues & discussions",
+    issueReplyHint = "Write a reply on GitHub…",
+    sendReply = "Post reply",
+    replyPosted = "Reply posted",
+    replyNeedsToken = "Add a GitHub token in Settings to reply to issues",
+    noIssues = "No issues in this tab",
+    openIssuesTab = "Open",
+    closedIssuesTab = "Closed",
+    commentsCount = "%d comment(s)",
+    closeLabel = "Close",
+    cloudSyncTitle = "Free cloud sync (Secret Gist)",
+    cloudSyncDesc = "Back up and restore your library & follows via a GitHub Secret Gist with zero server cost.",
+    syncPush = "Push backup",
+    syncPull = "Restore from Gist",
+    syncGistIdHint = "Gist ID (auto-filled after push)",
+    syncPushDone = "Synced to Secret Gist",
+    syncPullDone = "Restored (%d item(s))",
+    syncNeedsToken = "Requires a GitHub token with gist scope",
+    syncFailed = "Could not sync with GitHub Gist",
+    screenshotsTitle = "Screenshots",
+    translateToArabic = "ترجمة للعربية (Offline)",
+    translateToEnglish = "Translate to English (Offline)",
+    showOriginal = "Show original",
+    translating = "Translating…",
+    translationUnavailable = "Offline translation model is unavailable right now",
+    cloudIndexUrlHint = "https://USER.github.io/REPO/index.json.gz",
+    cloudIndexLoaded = "Cloud index loaded (%d apps)",
+    cloudIndexInvalidUrl = "Enter a valid HTTPS URL ending in index.json.gz or index.json"
+)
 
 val ArabicStrings = AppStrings(
     tagline = "اكتشف عالم البرمجيات المفتوحة",
@@ -380,7 +661,14 @@ val ArabicStrings = AppStrings(
     notifPermissionTitle = "تفعيل إشعارات التنزيل",
     notifPermissionBody = "اسمح بالإشعارات لمتابعة سرعة التنزيل وتلقي تنبيه فور جاهزية الملف.",
     notifPermissionAction = "تفعيل",
-    turboParallelLabel = "متعدد المسارات"
+    turboParallelLabel = "متعدد المسارات",
+    abiRecommendedForDevice = "موصى به لجهازك",
+    abiIncompatible = "غير متوافق مع جهازك",
+    abiSkippedSidecar = "تم تجاهل %d ملف بصمة/توقيع تلقائياً",
+    abiDeviceLabel = "معمارية جهازك: %s",
+    cloudIndexTitle = "فهرس GitDive السحابي المجاني",
+    cloudIndexDesc = "يقرأ فهرس index.json.gz المضغوط من GitHub Pages بدون استهلاك حد GitHub API.",
+    extras = ArabicExtraStrings
 )
 
 val EnglishStrings = AppStrings(
@@ -561,7 +849,14 @@ val EnglishStrings = AppStrings(
     notifPermissionTitle = "Enable download notifications",
     notifPermissionBody = "Allow notifications to monitor speed and get notified as soon as your APK is ready.",
     notifPermissionAction = "Enable",
-    turboParallelLabel = "Multi-thread"
+    turboParallelLabel = "Multi-thread",
+    abiRecommendedForDevice = "Recommended for your device",
+    abiIncompatible = "Incompatible ABI",
+    abiSkippedSidecar = "Skipped %d checksum/signature file(s)",
+    abiDeviceLabel = "Device ABI: %s",
+    cloudIndexTitle = "GitDive Zero-Cost Cloud Index",
+    cloudIndexDesc = "Reads compressed index.json.gz from GitHub Pages without using your GitHub API quota.",
+    extras = EnglishExtraStrings
 )
 
 val LocalAppStrings = staticCompositionLocalOf<AppStrings> { ArabicStrings }

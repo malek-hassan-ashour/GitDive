@@ -100,17 +100,34 @@ import com.gitdive.app.ui.theme.GreenSoft
 import com.gitdive.app.ui.theme.GreenVibrant
 import com.gitdive.app.ui.theme.JetBrainsMonoFontFamily
 import com.gitdive.app.ui.theme.LocalIsDarkTheme
+import com.gitdive.app.util.ApkAbi
 import com.gitdive.app.util.Fmt
+import com.gitdive.app.util.SmartAbiSelector
 import io.noties.markwon.Markwon
 import io.noties.markwon.image.coil.CoilImagesPlugin
+import androidx.compose.runtime.LaunchedEffect
+import com.gitdive.app.data.local.AppLanguage
+import com.gitdive.app.data.local.db.DownloadStatusCode
+import com.gitdive.app.data.model.ApkSecurityReport
+import com.gitdive.app.data.model.ExodusReport
+import com.gitdive.app.data.model.RepoSource
+import com.gitdive.app.ui.LocalAppLanguage
+import com.gitdive.app.util.ApkSecurityScanner
+import com.gitdive.app.util.OfflineTranslator
+import com.gitdive.app.util.ScreenshotExtractor
+import com.gitdive.app.util.TranslationResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 fun RepoDetailScreen(
     container: AppContainer,
     owner: String,
     repo: String,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenIssues: (String, String) -> Unit = { _, _ -> }
 ) {
     val vm: RepoDetailViewModel = viewModel(key = "$owner/$repo", factory = vmFactory {
         RepoDetailViewModel(container.repository, container.library, owner, repo)
@@ -124,6 +141,56 @@ fun RepoDetailScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val downloads by container.downloads.records.collectAsState(initial = emptyList())
+    val language = LocalAppLanguage.current
+    var screenshots by remember(owner, repo) { mutableStateOf<List<String>>(emptyList()) }
+    var exodusReport by remember(owner, repo) { mutableStateOf<ExodusReport?>(null) }
+    var exodusLoading by remember(owner, repo) { mutableStateOf(false) }
+    var localSecurityReport by remember(owner, repo) { mutableStateOf<ApkSecurityReport?>(null) }
+
+    val detailData = (state as? UiState.Success)?.data
+    val packageName = detailData?.fdroidInfo?.packageName ?: detailData?.card?.fdroidPackage
+
+    LaunchedEffect(detailData?.card?.id, detailData?.readme) {
+        val d = detailData ?: return@LaunchedEffect
+        val isGitHub = d.card.source == RepoSource.GITHUB || d.card.source == RepoSource.BOTH
+        val fastlane = if (isGitHub) {
+            withContext(Dispatchers.IO) {
+                ScreenshotExtractor.fetchFastlaneScreenshots(container.gitHubApi, d.card.owner, d.card.repo)
+            }
+        } else emptyList()
+        val fromReadme = if (isGitHub) {
+            ScreenshotExtractor.extractFromReadme(
+                markdown = d.readme,
+                owner = d.card.owner,
+                repo = d.card.repo,
+                defaultBranch = d.card.defaultBranch.ifBlank { "main" }
+            )
+        } else emptyList()
+        screenshots = (fastlane + fromReadme).distinct().take(12)
+    }
+
+    LaunchedEffect(packageName) {
+        val pkg = packageName?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        exodusLoading = true
+        exodusReport = container.exodusClient.fetchReport(pkg)
+        exodusLoading = false
+    }
+
+    LaunchedEffect(downloads, owner, repo) {
+        val verified = downloads.firstOrNull {
+            it.owner == owner && it.repo == repo &&
+                it.status == DownloadStatusCode.VERIFIED &&
+                !it.localFilePath.isNullOrBlank()
+        }
+        val path = verified?.localFilePath
+        if (path != null) {
+            localSecurityReport = withContext(Dispatchers.IO) {
+                runCatching { ApkSecurityScanner.scanApkFile(context, File(path)) }.getOrNull()
+            }
+        }
+    }
+
     RepoDetailScreenContent(
         owner = owner,
         repo = repo,
@@ -132,8 +199,14 @@ fun RepoDetailScreen(
         isFollowing = following,
         collections = collections,
         selectedCollectionIds = selectedCollectionIds,
+        screenshots = screenshots,
+        exodusReport = exodusReport,
+        exodusLoading = exodusLoading,
+        localSecurityReport = localSecurityReport,
+        targetArabic = language == AppLanguage.ARABIC,
         onBack = onBack,
         onRetry = { vm.load() },
+        onOpenIssues = onOpenIssues,
         onToggleFavorite = {
             vm.toggleFavorite(
                 onAdded = { Toast.makeText(context, strings.actionSaved, Toast.LENGTH_SHORT).show() },
@@ -171,8 +244,14 @@ fun RepoDetailScreenContent(
     isFollowing: Boolean,
     collections: List<CollectionWithFavorites>,
     selectedCollectionIds: Set<String>,
+    screenshots: List<String> = emptyList(),
+    exodusReport: ExodusReport? = null,
+    exodusLoading: Boolean = false,
+    localSecurityReport: ApkSecurityReport? = null,
+    targetArabic: Boolean = true,
     onBack: () -> Unit,
     onRetry: () -> Unit,
+    onOpenIssues: (String, String) -> Unit = { _, _ -> },
     onToggleFavorite: () -> Unit,
     onToggleFollow: () -> Unit,
     onToggleCollection: (String, Boolean) -> Unit,
@@ -306,6 +385,12 @@ fun RepoDetailScreenContent(
             is UiState.Success -> DetailBody(
                 detail = state.data,
                 strings = strings,
+                screenshots = screenshots,
+                exodusReport = exodusReport,
+                exodusLoading = exodusLoading,
+                localSecurityReport = localSecurityReport,
+                targetArabic = targetArabic,
+                onOpenIssues = onOpenIssues,
                 onDownloadAsset = onDownloadAsset
             )
         }
@@ -316,10 +401,29 @@ fun RepoDetailScreenContent(
 private fun DetailBody(
     detail: RepoDetail,
     strings: AppStrings,
+    screenshots: List<String>,
+    exodusReport: ExodusReport?,
+    exodusLoading: Boolean,
+    localSecurityReport: ApkSecurityReport?,
+    targetArabic: Boolean,
+    onOpenIssues: (String, String) -> Unit,
     onDownloadAsset: (String, Long, String, String, String, String?, String?) -> Unit
 ) {
     val card = detail.card
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var lightboxUrl by remember { mutableStateOf<String?>(null) }
+    var translatedDesc by remember(card.id) { mutableStateOf<String?>(null) }
+    var showingTranslatedDesc by remember(card.id) { mutableStateOf(false) }
+    var translatingDesc by remember(card.id) { mutableStateOf(false) }
+
+    lightboxUrl?.let { url ->
+        ScreenshotLightboxDialog(
+            url = url,
+            closeLabel = strings.closeLabel,
+            onDismiss = { lightboxUrl = null }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -414,9 +518,40 @@ private fun DetailBody(
                         if (card.description.isNotBlank()) {
                             Spacer(Modifier.height(12.dp))
                             Text(
-                                text = card.description,
+                                text = if (showingTranslatedDesc && !translatedDesc.isNullOrBlank()) {
+                                    translatedDesc.orEmpty()
+                                } else {
+                                    card.description
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OfflineTranslateButton(
+                                targetArabic = targetArabic,
+                                showingTranslated = showingTranslatedDesc,
+                                translating = translatingDesc,
+                                strings = strings,
+                                onClick = {
+                                    if (showingTranslatedDesc) {
+                                        showingTranslatedDesc = false
+                                    } else if (!translatedDesc.isNullOrBlank()) {
+                                        showingTranslatedDesc = true
+                                    } else {
+                                        translatingDesc = true
+                                        scope.launch {
+                                            when (val res = OfflineTranslator.translateText(card.description, targetArabic)) {
+                                                is TranslationResult.Success -> {
+                                                    translatedDesc = res.text
+                                                    showingTranslatedDesc = true
+                                                }
+                                                is TranslationResult.Unavailable -> {
+                                                    Toast.makeText(context, strings.translationUnavailable, Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                            translatingDesc = false
+                                        }
+                                    }
+                                }
                             )
                         }
 
@@ -548,6 +683,66 @@ private fun DetailBody(
                                 }
                             }
                         }
+                        val headerApk = card.release?.apk
+                        if (headerApk != null) {
+                            val detectedAbi = remember(headerApk.name) {
+                                SmartAbiSelector.detectAbi(headerApk.name)
+                            }
+                            val dark = LocalIsDarkTheme.current
+                            val abiAccent = if (dark) GreenDarkFg else Green
+                            val abiBg = if (dark) GreenDarkBg.copy(alpha = 0.55f) else GreenSoft.copy(alpha = 0.55f)
+                            Spacer(Modifier.height(10.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = abiBg,
+                                border = BorderStroke(1.dp, abiAccent.copy(alpha = 0.25f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("smart_abi_summary")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Verified,
+                                        contentDescription = null,
+                                        tint = abiAccent,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = strings.abiRecommendedForDevice,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = abiAccent
+                                    )
+                                    if (detectedAbi != ApkAbi.UNKNOWN) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = abiAccent.copy(alpha = 0.14f)
+                                        ) {
+                                            Text(
+                                                text = detectedAbi.displayLabel,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = JetBrainsMonoFontFamily
+                                                ),
+                                                color = abiAccent,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        text = Fmt.size(headerApk.size),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -570,6 +765,70 @@ private fun DetailBody(
                             fdroid.packageName
                         )
                     }
+                )
+            }
+        }
+
+        // --- GitHub Issues action card ---
+        if (card.source == RepoSource.GITHUB || card.source == RepoSource.BOTH) {
+            item(key = "issues-button") {
+                AppCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("open_issues_button"),
+                    shape = RoundedCornerShape(16.dp),
+                    onClick = { onOpenIssues(card.owner, card.repo) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.BugReport,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = strings.issuesTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = Fmt.count(card.openIssues.toLong()),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        // --- Security & Privacy Card (Exodus Privacy + local APK permissions) ---
+        item(key = "security-privacy") {
+            SecurityPrivacyCard(
+                packageName = detail.fdroidInfo?.packageName ?: card.fdroidPackage,
+                exodusReport = exodusReport,
+                exodusLoading = exodusLoading,
+                localReport = localSecurityReport,
+                strings = strings
+            )
+        }
+
+        // --- Auto Screenshot Gallery ---
+        if (screenshots.isNotEmpty()) {
+            item(key = "screenshots") {
+                ScreenshotsGallerySection(
+                    urls = screenshots,
+                    title = strings.screenshotsTitle,
+                    onSelect = { lightboxUrl = it }
                 )
             }
         }
@@ -780,6 +1039,22 @@ private fun ReleaseItem(
     onDownloadAsset: (String, Long, String, String, String, String?, String?) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val deviceAbis = remember { SmartAbiSelector.deviceAbis() }
+    val rankedApks = remember(release.assets, deviceAbis) {
+        SmartAbiSelector.rankReleaseAssets(release.assets, deviceAbis)
+    }
+    val skippedSidecarCount = remember(release.assets) {
+        release.assets.count { SmartAbiSelector.isChecksumOrSignatureFile(it.name) }
+    }
+    val otherAssets = remember(release.assets) {
+        release.assets.filter { asset ->
+            !SmartAbiSelector.isChecksumOrSignatureFile(asset.name) &&
+                !SmartAbiSelector.isInstallableApk(asset.name, asset.size)
+        }
+    }
+    val dark = LocalIsDarkTheme.current
+    val recAccent = if (dark) GreenDarkFg else Green
+    val recBg = if (dark) GreenDarkBg.copy(alpha = 0.55f) else GreenSoft.copy(alpha = 0.45f)
 
     AppCard(
         modifier = Modifier
@@ -820,8 +1095,9 @@ private fun ReleaseItem(
                         }
                     }
                     Spacer(Modifier.height(2.dp))
+                    val assetCountLabel = if (rankedApks.isNotEmpty()) rankedApks.size else release.assets.size
                     Text(
-                        text = "${Fmt.date(release.publishedAt)} • ${release.assets.size} ${strings.assets}",
+                        text = "${Fmt.date(release.publishedAt)} • $assetCountLabel ${strings.assets}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -838,7 +1114,152 @@ private fun ReleaseItem(
                 Column(modifier = Modifier.padding(top = 8.dp)) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                     Spacer(Modifier.height(6.dp))
-                    release.assets.forEach { asset ->
+
+                    val primaryAbi = deviceAbis.firstOrNull().orEmpty()
+                    if (rankedApks.isNotEmpty() && primaryAbi.isNotBlank()) {
+                        Text(
+                            text = strings.abiDeviceLabel.format(primaryAbi),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    rankedApks.forEach { ranked ->
+                        val asset = ranked.item
+                        val rowBg = if (ranked.isRecommended) recBg else Color.Transparent
+                        val rowBorder = when {
+                            ranked.isRecommended -> BorderStroke(1.dp, recAccent.copy(alpha = 0.4f))
+                            else -> null
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp)
+                                .then(
+                                    if (ranked.isRecommended) Modifier.testTag("recommended_apk_row") else Modifier
+                                ),
+                            shape = RoundedCornerShape(12.dp),
+                            color = rowBg,
+                            border = rowBorder,
+                            onClick = {
+                                onDownloadAsset(
+                                    asset.name,
+                                    asset.size,
+                                    asset.contentType,
+                                    asset.url,
+                                    "github",
+                                    asset.sha256,
+                                    expectedPackageId
+                                )
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(
+                                            when {
+                                                ranked.isRecommended -> recAccent.copy(alpha = 0.18f)
+                                                ranked.isCompatible -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                                else -> MaterialTheme.colorScheme.surfaceVariant
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (ranked.isRecommended) Icons.Rounded.Verified else Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        tint = when {
+                                            ranked.isRecommended -> recAccent
+                                            ranked.isCompatible -> MaterialTheme.colorScheme.primary
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                        },
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = asset.name,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = if (ranked.isRecommended) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (ranked.isCompatible) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (ranked.isRecommended) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = recAccent
+                                            ) {
+                                                Text(
+                                                    text = strings.abiRecommendedForDevice,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        } else if (!ranked.isCompatible) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                                            ) {
+                                                Text(
+                                                    text = strings.abiIncompatible,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                        if (ranked.abi != ApkAbi.UNKNOWN) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant
+                                            ) {
+                                                Text(
+                                                    text = ranked.abi.displayLabel,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontFamily = JetBrainsMonoFontFamily
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = "${Fmt.size(asset.size)} • ${Fmt.count(asset.downloads.toLong())} ${strings.downloadsLabel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    otherAssets.forEach { asset ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -862,13 +1283,13 @@ private fun ReleaseItem(
                                 modifier = Modifier
                                     .size(32.dp)
                                     .clip(RoundedCornerShape(9.dp))
-                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     Icons.Rounded.Download,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -877,7 +1298,7 @@ private fun ReleaseItem(
                                 Text(
                                     text = asset.name,
                                     style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -888,6 +1309,16 @@ private fun ReleaseItem(
                                 )
                             }
                         }
+                    }
+
+                    if (skippedSidecarCount > 0) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = strings.abiSkippedSidecar.format(skippedSidecarCount),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
                     }
                 }
             }

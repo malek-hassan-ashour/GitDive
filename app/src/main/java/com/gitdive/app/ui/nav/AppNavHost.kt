@@ -32,6 +32,8 @@ import com.gitdive.app.ui.screens.home.HomeScreen
 import com.gitdive.app.ui.screens.library.LibraryScreen
 import com.gitdive.app.ui.screens.repo.RepoDetailScreen
 import com.gitdive.app.ui.screens.search.SearchScreen
+import android.net.Uri
+import com.gitdive.app.ui.screens.issues.IssuesScreen
 import com.gitdive.app.ui.screens.settings.SettingsScreen
 
 object Routes {
@@ -42,9 +44,11 @@ object Routes {
     const val LIBRARY = "library"
     const val SETTINGS = "settings"
     const val REPO = "repo/{owner}/{name}"
+    const val ISSUES = "issues/{owner}/{name}"
 
-    fun discover(cat: String? = null) = if (cat.isNullOrBlank()) "discover?cat=" else "discover?cat=$cat"
-    fun repo(owner: String, name: String) = "repo/$owner/$name"
+    fun discover(cat: String? = null) = if (cat.isNullOrBlank()) "discover?cat=" else "discover?cat=${Uri.encode(cat)}"
+    fun repo(owner: String, name: String) = "repo/${Uri.encode(owner)}/${Uri.encode(name)}"
+    fun issues(owner: String, name: String) = "issues/${Uri.encode(owner)}/${Uri.encode(name)}"
 
     val topLevel = setOf(HOME, "discover", DOWNLOADS, LIBRARY)
 }
@@ -53,7 +57,9 @@ object Routes {
 fun GitDiveApp(
     container: AppContainer,
     settings: AppSettings,
-    openDownloadsSignal: Int = 0
+    openDownloadsSignal: Int = 0,
+    pendingDeepLink: Pair<String, String>? = null,
+    onDeepLinkConsumed: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -64,6 +70,13 @@ fun GitDiveApp(
     LaunchedEffect(openDownloadsSignal) {
         if (openDownloadsSignal > 0) {
             navController.navigateTop(Routes.DOWNLOADS)
+        }
+    }
+
+    LaunchedEffect(pendingDeepLink) {
+        if (pendingDeepLink != null) {
+            navController.navigateSingle(Routes.repo(pendingDeepLink.first, pendingDeepLink.second))
+            onDeepLinkConsumed()
         }
     }
 
@@ -208,9 +221,35 @@ fun GitDiveApp(
                     slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(220)) + fadeOut(tween(180))
                 }
             ) { entry ->
-                val owner = entry.arguments?.getString("owner").orEmpty()
-                val name = entry.arguments?.getString("name").orEmpty()
+                val owner = Uri.decode(entry.arguments?.getString("owner").orEmpty())
+                val name = Uri.decode(entry.arguments?.getString("name").orEmpty())
                 RepoDetailScreen(
+                    container = container,
+                    owner = owner,
+                    repo = name,
+                    onBack = { navController.popBackStack() },
+                    onOpenIssues = { issueOwner, issueRepo ->
+                        navController.navigateSingle(Routes.issues(issueOwner, issueRepo))
+                    }
+                )
+            }
+
+            composable(
+                route = Routes.ISSUES,
+                arguments = listOf(
+                    navArgument("owner") { type = NavType.StringType },
+                    navArgument("name") { type = NavType.StringType }
+                ),
+                enterTransition = {
+                    slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(240)) + fadeIn(tween(200))
+                },
+                popExitTransition = {
+                    slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(220)) + fadeOut(tween(180))
+                }
+            ) { entry ->
+                val owner = Uri.decode(entry.arguments?.getString("owner").orEmpty())
+                val name = Uri.decode(entry.arguments?.getString("name").orEmpty())
+                IssuesScreen(
                     container = container,
                     owner = owner,
                     repo = name,

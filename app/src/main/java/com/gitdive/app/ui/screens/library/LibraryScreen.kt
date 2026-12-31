@@ -524,6 +524,10 @@ private fun toState(name: String): ContentState = when (name) {
 
 private fun toSource(name: String): RepoSource = when (name.lowercase()) {
     "fdroid" -> RepoSource.FDROID
+    "izzyondroid" -> RepoSource.IZZYONDROID
+    "codeberg" -> RepoSource.CODEBERG
+    "forgejo" -> RepoSource.FORGEJO
+    "gitea" -> RepoSource.GITEA
     "both" -> RepoSource.BOTH
     else -> RepoSource.GITHUB
 }

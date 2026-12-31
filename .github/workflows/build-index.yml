@@ -1,0 +1,71 @@
+name: GitDive Cloud Indexer (GitHub Pages)
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    paths:
+      - '.github/workflows/build-index.yml'
+      - '.github/scripts/build_index.py'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-index
+  cancel-in-progress: false
+
+jobs:
+  build-index:
+    name: Build Compressed Multi-Source Index
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build index.json.gz from GitHub, F-Droid, IzzyOnDroid & Codeberg
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/scripts/build_index.py --out public
+
+      - name: Validate generated gzip index
+        run: |
+          python3 - <<'PY'
+          import gzip, json, pathlib
+          gz = pathlib.Path("public/index.json.gz")
+          assert gz.exists() and gz.stat().st_size > 200, "index.json.gz missing or too small"
+          data = json.loads(gzip.decompress(gz.read_bytes()).decode("utf-8"))
+          assert data["totalApps"] > 0 and len(data["apps"]) == data["totalApps"], "invalid app count"
+          print(f"Verified index.json.gz: {data['totalApps']} apps, {gz.stat().st_size} bytes")
+          PY
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  deploy:
+    name: Deploy Index to GitHub Pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build-index
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

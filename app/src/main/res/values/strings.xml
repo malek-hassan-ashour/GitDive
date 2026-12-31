@@ -1,4 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">GitDive</string>
+    <string name="abi_recommended_for_device">Recommended for your device</string>
+    <string name="abi_incompatible">Incompatible ABI</string>
+    <string name="abi_skipped_sidecar">Skipped %d checksum/signature file(s)</string>
+    <string name="abi_device_label">Device ABI: %s</string>
+    <string name="cloud_index_title">GitDive Zero-Cost Cloud Index</string>
+    <string name="cloud_index_desc">Reads compressed index.json.gz from GitHub Pages without using your GitHub API quota.</string>
+    <string name="updates_available_title">App updates available</string>
+    <string name="updates_available_count">%d new update(s) ready to download</string>
+    <string name="install_method_title">Install method</string>
+    <string name="install_system">System installer</string>
+    <string name="install_shizuku">Shizuku (silent)</string>
+    <string name="install_root">Root (silent)</string>
+    <string name="export_obtainium">Export Obtainium JSON</string>
+    <string name="import_obtainium">Import Obtainium JSON</string>
+    <string name="security_card_title">Security &amp; privacy card</string>
+    <string name="issues_title">Issues &amp; discussions</string>
+    <string name="cloud_sync_title">Free cloud sync (Secret Gist)</string>
+    <string name="screenshots_title">Screenshots</string>
 </resources>

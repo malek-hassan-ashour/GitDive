@@ -21,7 +21,11 @@ object SearchScorer {
      */
     fun canonicalKey(card: RepoCard): String {
         val full = card.fullName.trim().lowercase()
-        if (card.source != RepoSource.FDROID || full.contains('/')) {
+        val isPackageOnlySource = card.source == RepoSource.FDROID || card.source == RepoSource.IZZYONDROID
+        if (card.source == RepoSource.CODEBERG || card.source == RepoSource.FORGEJO || card.source == RepoSource.GITEA) {
+            return "${card.source.name.lowercase()}:$full"
+        }
+        if (!isPackageOnlySource || full.contains('/')) {
             return full
         }
         val pkg = card.fdroidPackage?.trim()?.lowercase()
@@ -30,9 +34,15 @@ object SearchScorer {
 
     /** Merges two cards representing the same canonical repository without losing source badges or APK readiness. */
     fun mergePair(a: RepoCard, b: RepoCard): RepoCard {
-        val primary = if (a.source != RepoSource.FDROID) a else b
+        val aPkgOnly = a.source == RepoSource.FDROID || a.source == RepoSource.IZZYONDROID
+        val primary = if (!aPkgOnly) a else b
         val secondary = if (primary === a) b else a
-        val combinedSource = if (primary.source != secondary.source) RepoSource.BOTH else primary.source
+        val combinedSource = if (
+            primary.source != secondary.source &&
+            (primary.source == RepoSource.GITHUB || secondary.source == RepoSource.GITHUB) &&
+            (primary.source == RepoSource.FDROID || secondary.source == RepoSource.FDROID ||
+                primary.source == RepoSource.IZZYONDROID || secondary.source == RepoSource.IZZYONDROID)
+        ) RepoSource.BOTH else primary.source
         return primary.copy(
             source = combinedSource,
             fdroidPackage = primary.fdroidPackage ?: secondary.fdroidPackage,

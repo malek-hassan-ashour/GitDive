@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="abi_recommended_for_device">موصى به لجهازك</string>
+    <string name="abi_incompatible">غير متوافق مع جهازك</string>
+    <string name="abi_skipped_sidecar">تم تجاهل %d ملف بصمة/توقيع تلقائياً</string>
+    <string name="abi_device_label">معمارية جهازك: %s</string>
+    <string name="cloud_index_title">فهرس GitDive السحابي المجاني</string>
+    <string name="cloud_index_desc">يقرأ فهرس index.json.gz المضغوط من GitHub Pages بدون استهلاك حد GitHub API.</string>
+    <string name="updates_available_title">تحديثات متاحة للتطبيقات</string>
+    <string name="updates_available_count">يوجد %d تحديث جديد جاهز للتحميل</string>
+    <string name="install_method_title">طريقة التثبيت</string>
+    <string name="install_system">مثبت النظام</string>
+    <string name="install_shizuku">Shizuku (صامت)</string>
+    <string name="install_root">Root (صامت)</string>
+    <string name="export_obtainium">تصدير بصيغة Obtainium JSON</string>
+    <string name="import_obtainium">استيراد من Obtainium JSON</string>
+    <string name="security_card_title">بطاقة الأمان والخصوصية</string>
+    <string name="issues_title">المشكلات والمناقشات</string>
+    <string name="cloud_sync_title">مزامنة سحابية مجانية (Secret Gist)</string>
+    <string name="screenshots_title">لقطات الشاشة</string>
+</resources>

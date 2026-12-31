@@ -312,6 +312,30 @@ fun SourceBadge(source: RepoSource, modifier: Modifier = Modifier) {
             strings.sourceBoth,
             Icons.Rounded.Verified
         )
+        RepoSource.IZZYONDROID -> Quad(
+            if (dark) Color(0xFF1A3442) else Color(0xFFE0F2FE),
+            if (dark) Color(0xFF7DD3FC) else Color(0xFF0369A1),
+            strings.sourceIzzyOnDroid,
+            Icons.Rounded.Verified
+        )
+        RepoSource.CODEBERG -> Quad(
+            if (dark) Color(0xFF1E2A4A) else Color(0xFFE0E7FF),
+            if (dark) Color(0xFFA5B4FC) else Color(0xFF3730A3),
+            strings.sourceCodeberg,
+            Icons.Rounded.Code
+        )
+        RepoSource.FORGEJO -> Quad(
+            if (dark) Color(0xFF3B2418) else Color(0xFFFFEDD5),
+            if (dark) Color(0xFFFDBA74) else Color(0xFFC2410C),
+            strings.sourceForgejo,
+            Icons.Rounded.Code
+        )
+        RepoSource.GITEA -> Quad(
+            if (dark) Color(0xFF213626) else Color(0xFFDCFCE7),
+            if (dark) Color(0xFF86EFAC) else Color(0xFF15803D),
+            strings.sourceGitea,
+            Icons.Rounded.Code
+        )
     }
     Surface(
         color = bg,
@@ -644,7 +668,7 @@ fun RepoCardItem(
                     if (card.contentState == ContentState.READY) {
                         StateBadge(state = card.contentState)
                     }
-                    if (card.source != RepoSource.FDROID) {
+                    if (card.source != RepoSource.FDROID && card.source != RepoSource.IZZYONDROID) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 Icons.Rounded.Star,

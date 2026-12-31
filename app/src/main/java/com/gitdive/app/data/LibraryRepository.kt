@@ -17,6 +17,7 @@ import com.gitdive.app.data.model.ContentState
 import com.gitdive.app.data.model.RepoCard
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import com.gitdive.app.util.ObtainiumExporter
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -167,6 +168,70 @@ class LibraryRepository(
     }
 
     suspend fun unfollow(id: String) = followDao.deleteById(id)
+
+    suspend fun getAllFollows(): List<FollowEntity> = followDao.getAll()
+
+    suspend fun followFromRef(
+        owner: String,
+        repo: String,
+        display: String,
+        source: String,
+        packageName: String? = null
+    ) {
+        val id = when (source.lowercase()) {
+            "fdroid" -> "fdroid:${packageName ?: repo}"
+            "codeberg" -> "codeberg:$repo"
+            else -> "$owner/$repo"
+        }
+        followDao.upsert(
+            FollowEntity(
+                id = id,
+                owner = owner,
+                repo = repo,
+                display = display.ifBlank { repo },
+                avatar = "",
+                source = source.lowercase(),
+                packageName = packageName
+            )
+        )
+    }
+
+    suspend fun exportObtainiumJson(): String {
+        val entries = followDao.getAll().map { f ->
+            ObtainiumExporter.fromRepoEntry(
+                id = f.id,
+                owner = f.owner,
+                repo = f.repo,
+                display = f.display,
+                source = f.source,
+                packageName = f.packageName
+            )
+        } + favoriteDao.getAll().map { fav ->
+            ObtainiumExporter.fromRepoEntry(
+                id = fav.id,
+                owner = fav.owner,
+                repo = fav.repo,
+                display = fav.display,
+                source = fav.source,
+                packageName = fav.packageName
+            )
+        }
+        return ObtainiumExporter.exportToJson(entries.distinctBy { it.url.lowercase() })
+    }
+
+    suspend fun importObtainiumJson(rawJson: String): Int {
+        val refs = ObtainiumExporter.parseImportedJson(rawJson)
+        refs.forEach { ref ->
+            followFromRef(
+                owner = ref.owner,
+                repo = ref.repo,
+                display = ref.name,
+                source = ref.source,
+                packageName = if (ref.source == "fdroid") ref.repo else null
+            )
+        }
+        return refs.size
+    }
 
     suspend fun addSearchQuery(query: String) {
         val trimmed = query.trim()

@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.gitdive.app.data.download.InstallMethod
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -52,7 +53,11 @@ data class AppSettings(
     val token: String = "",
     val wifiOnlyDownloads: Boolean = false,
     val verifyChecksums: Boolean = true,
-    val storageLocation: StorageLocation = StorageLocation.PUBLIC_DOWNLOADS
+    val storageLocation: StorageLocation = StorageLocation.PUBLIC_DOWNLOADS,
+    val installMethod: InstallMethod = InstallMethod.SYSTEM,
+    val cloudIndexUrl: String = "",
+    val syncGistId: String = "",
+    val autoUpdateCheck: Boolean = true
 )
 
 /**
@@ -72,6 +77,10 @@ class SettingsStore(private val context: Context) {
         val WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
         val VERIFY_CHECKSUMS = booleanPreferencesKey("verify_checksums")
         val STORAGE_LOCATION = stringPreferencesKey("storage_location")
+        val INSTALL_METHOD = stringPreferencesKey("install_method")
+        val CLOUD_INDEX_URL = stringPreferencesKey("cloud_index_url")
+        val SYNC_GIST_ID = stringPreferencesKey("sync_gist_id")
+        val AUTO_UPDATE_CHECK = booleanPreferencesKey("auto_update_check")
 
         // Legacy keys from v1 (read once during migration, then deleted).
         val LEGACY_FAVORITES = stringPreferencesKey("favorites_json")
@@ -104,7 +113,13 @@ class SettingsStore(private val context: Context) {
             storageLocation = when (p[Keys.STORAGE_LOCATION]) {
                 "app_private" -> StorageLocation.APP_PRIVATE
                 else -> StorageLocation.PUBLIC_DOWNLOADS
-            }
+            },
+            installMethod = p[Keys.INSTALL_METHOD]?.let { raw ->
+                InstallMethod.entries.firstOrNull { it.name == raw }
+            } ?: InstallMethod.SYSTEM,
+            cloudIndexUrl = p[Keys.CLOUD_INDEX_URL] ?: "",
+            syncGistId = p[Keys.SYNC_GIST_ID] ?: "",
+            autoUpdateCheck = p[Keys.AUTO_UPDATE_CHECK] ?: true
         )
     }
 
@@ -157,6 +172,22 @@ class SettingsStore(private val context: Context) {
                 StorageLocation.PUBLIC_DOWNLOADS -> "public_downloads"
             }
         }
+    }
+
+    suspend fun setInstallMethod(method: InstallMethod) {
+        context.settingsDataStore.edit { it[Keys.INSTALL_METHOD] = method.name }
+    }
+
+    suspend fun setCloudIndexUrl(url: String) {
+        context.settingsDataStore.edit { it[Keys.CLOUD_INDEX_URL] = url.trim() }
+    }
+
+    suspend fun setSyncGistId(gistId: String) {
+        context.settingsDataStore.edit { it[Keys.SYNC_GIST_ID] = gistId.trim() }
+    }
+
+    suspend fun setAutoUpdateCheck(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.AUTO_UPDATE_CHECK] = enabled }
     }
 
     /** Returns legacy DataStore favorites/history if migration to Room has not run yet. */

@@ -128,6 +128,11 @@ dependencies {
     implementation(libs.markwon.core)
     implementation(libs.markwon.image.coil)
 
+    // Silent installer (Shizuku) & offline on-device translation (ML Kit)
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
+    implementation(libs.mlkit.translate)
+
     // Unit & Robolectric Compose UI tests
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

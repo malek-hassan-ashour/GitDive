@@ -26,8 +26,10 @@ object FDroidIndexV2Parser {
     fun parseStream(
         inputStream: InputStream,
         filter: (FDroidPackageInfo) -> Boolean = { true },
-        maxResults: Int = 40
+        maxResults: Int = 40,
+        repoBaseUrl: String = REPO_BASE
     ): List<FDroidPackageInfo> {
+        val base = repoBaseUrl.trimEnd('/')
         val results = mutableListOf<FDroidPackageInfo>()
         JsonReader(InputStreamReader(inputStream, Charsets.UTF_8)).use { reader ->
             if (reader.peek() != JsonToken.BEGIN_OBJECT) return emptyList()
@@ -39,7 +41,7 @@ object FDroidIndexV2Parser {
                     while (reader.hasNext()) {
                         val pkgName = reader.nextName()
                         if (reader.peek() == JsonToken.BEGIN_OBJECT) {
-                            val entry = readPackageEntry(reader, pkgName)
+                            val entry = readPackageEntry(reader, pkgName, base)
                             if (entry != null && filter(entry)) {
                                 results.add(entry)
                                 if (results.size >= maxResults) {
@@ -60,7 +62,11 @@ object FDroidIndexV2Parser {
         return results
     }
 
-    private fun readPackageEntry(reader: JsonReader, packageName: String): FDroidPackageInfo? {
+    private fun readPackageEntry(
+        reader: JsonReader,
+        packageName: String,
+        repoBaseUrl: String = REPO_BASE
+    ): FDroidPackageInfo? {
         var name = packageName
         var summary = ""
         var license: String? = null
@@ -134,11 +140,11 @@ object FDroidIndexV2Parser {
             versionCode = bestVersionCode,
             sizeBytes = bestSize,
             sha256 = bestSha256?.lowercase(),
-            downloadUrl = "$REPO_BASE/$cleanApk",
+            downloadUrl = "$repoBaseUrl/$cleanApk",
             apkName = cleanApk,
             license = license?.takeIf { it.isNotBlank() },
             sourceCodeUrl = sourceCode?.takeIf { it.isNotBlank() },
-            iconUrl = iconPath?.let { "$REPO_BASE/${it.trimStart('/')}" },
+            iconUrl = iconPath?.let { "$repoBaseUrl/${it.trimStart('/')}" },
             lastUpdatedIso = if (lastUpdatedMs > 0L) Instant.ofEpochMilli(lastUpdatedMs).toString() else null
         )
     }

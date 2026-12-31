@@ -13,6 +13,12 @@ import com.gitdive.app.data.model.GhSearchResult
 import com.gitdive.app.data.model.RepoSource
 import com.gitdive.app.data.remote.FDroidApiService
 import com.gitdive.app.data.remote.FDroidIndexV2Parser
+import com.gitdive.app.data.model.GhContentEntry
+import com.gitdive.app.data.model.GhCreateCommentRequest
+import com.gitdive.app.data.model.GhGistRequest
+import com.gitdive.app.data.model.GhGistResponse
+import com.gitdive.app.data.model.GhIssue
+import com.gitdive.app.data.model.GhIssueComment
 import com.gitdive.app.data.remote.GitHubApiService
 import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaType
@@ -108,6 +114,27 @@ class AppRepositoryTest {
 
         override suspend fun getReadme(owner: String, repo: String): ResponseBody =
             "# NewPipe\nhttps://f-droid.org/packages/org.schabi.newpipe/".toResponseBody("text/plain".toMediaType())
+
+        override suspend fun getRepoContents(owner: String, repo: String, path: String): List<GhContentEntry> =
+            emptyList()
+
+        override suspend fun getIssues(owner: String, repo: String, state: String, perPage: Int, page: Int): List<GhIssue> =
+            emptyList()
+
+        override suspend fun getIssueComments(owner: String, repo: String, issueNumber: Int, perPage: Int): List<GhIssueComment> =
+            emptyList()
+
+        override suspend fun createIssueComment(owner: String, repo: String, issueNumber: Int, request: GhCreateCommentRequest): GhIssueComment =
+            GhIssueComment(id = 1L, body = request.body)
+
+        override suspend fun createGist(request: GhGistRequest): GhGistResponse =
+            GhGistResponse(id = "gist1")
+
+        override suspend fun updateGist(gistId: String, request: GhGistRequest): GhGistResponse =
+            GhGistResponse(id = gistId)
+
+        override suspend fun getGist(gistId: String): GhGistResponse =
+            GhGistResponse(id = gistId)
     }
 
     private class FakeFDroidApi(private val indexJson: String) : FDroidApiService {

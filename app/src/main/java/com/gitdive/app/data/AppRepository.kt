@@ -27,10 +27,13 @@ import com.gitdive.app.data.model.RepoSource
 import com.gitdive.app.data.model.parseSha256Digest
 import com.gitdive.app.data.remote.FDroidApiService
 import com.gitdive.app.data.remote.FDroidIndexV2Parser
+import com.gitdive.app.data.remote.ForgejoClient
 import com.gitdive.app.data.remote.GitHubApiService
+import com.gitdive.app.data.remote.IzzyOnDroidClient
 import com.gitdive.app.data.search.FDroidSearchIndex
 import com.gitdive.app.data.search.SearchScorer
 import com.gitdive.app.util.Fmt
+import com.gitdive.app.util.SmartAbiSelector
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -67,7 +70,9 @@ class AppRepository(
     private val fdroidApi: FDroidApiService? = null,
     private val multiLayerCache: MultiLayerCache? = null,
     val rateLimiter: HyperRateLimiter = HyperRateLimiter(),
-    val metrics: HyperMetrics = HyperMetrics()
+    val metrics: HyperMetrics = HyperMetrics(),
+    private val codebergClient: ForgejoClient? = null,
+    private val izzyOnDroidClient: IzzyOnDroidClient? = null
 ) {
 
     private val l1Cache = LruMemoryCache<Any?>(maxEntries = MAX_CACHE_ENTRIES)
@@ -167,18 +172,20 @@ class AppRepository(
             )
         }
 
-        fun analyzeReleases(releases: List<GhRelease>): Pair<ReleaseLite?, ContentState> {
+        fun analyzeReleases(
+            releases: List<GhRelease>,
+            supportedAbis: List<String> = SmartAbiSelector.deviceAbis()
+        ): Pair<ReleaseLite?, ContentState> {
             if (releases.isEmpty()) return null to ContentState.SOURCE
 
             val stableFirst = releases.sortedBy { if (it.prerelease) 1 else 0 }
             val rel = stableFirst.first()
 
-            val apkAssets = rel.assets.filter { a: GhAsset ->
-                a.name.endsWith(".apk", true) &&
-                    a.size in 10_000..2_000_000_000L &&
-                    a.state != "failure"
+            val bestAsset = SmartAbiSelector.pickBestGhAsset(rel.assets, supportedAbis)
+            val installableCount = rel.assets.count {
+                SmartAbiSelector.isInstallableApk(it.name, it.size, it.state)
             }
-            val apk = apkAssets.firstOrNull()?.let {
+            val apk = bestAsset?.let {
                 ApkAsset(
                     id = it.id,
                     name = it.name,
@@ -196,7 +203,7 @@ class AppRepository(
                 htmlUrl = rel.htmlUrl,
                 notes = rel.notes,
                 apk = apk,
-                assetsCount = rel.assets.size
+                assetsCount = if (installableCount > 0) installableCount else rel.assets.size
             )
             return lite to (if (apk != null) ContentState.READY else ContentState.RELEASE)
         }
@@ -677,19 +684,49 @@ class AppRepository(
                 null
             }
 
+            val cbDef = if (page == 1 && codebergClient != null) {
+                async<List<RepoCard>> {
+                    try {
+                        codebergClient.search(query, limit = 15)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            } else null
+
+            val izzyDef = if (page == 1 && izzyOnDroidClient != null) {
+                async<List<RepoCard>> {
+                    try {
+                        izzyOnDroidClient.search(query, limit = 15)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            } else null
+
             val (cnt, ghCards) = ghDef.await()
             resTotal = cnt
             val fdCards = fdDef?.await().orEmpty()
+            val cbCards = cbDef?.await().orEmpty()
+            val izzyCards = izzyDef?.await().orEmpty()
 
             val merged = SearchScorer.rank(
-                SearchScorer.deduplicate(ghCards, fdCards),
+                SearchScorer.deduplicate(ghCards, fdCards, izzyCards, cbCards),
                 rawQuery = query,
                 sortNewest = (sort == "updated")
             )
             if (merged.isEmpty() && githubError != null) {
                 throw githubError!!
             }
-            val totalCount = resTotal + merged.count { it.source == RepoSource.FDROID }
+            val totalCount = resTotal + merged.count {
+                it.source == RepoSource.FDROID ||
+                    it.source == RepoSource.IZZYONDROID ||
+                    it.source == RepoSource.CODEBERG
+            }
             totalCount to merged
         }
     }
@@ -1035,6 +1072,26 @@ class AppRepository(
                 readme = pkgInfo.summary.takeIf { it.isNotBlank() },
                 fdroidInfo = pkgInfo
             )
+        }
+
+        if (owner.equals("izzyondroid", ignoreCase = true) && izzyOnDroidClient != null) {
+            val pkgInfo = izzyOnDroidClient.findPackage(repo) ?: throw AppException.NotFound()
+            val card = izzyOnDroidClient.toRepoCard(pkgInfo)
+            return@guarded RepoDetail(
+                card = card,
+                releases = emptyList(),
+                readme = pkgInfo.summary.takeIf { it.isNotBlank() },
+                fdroidInfo = pkgInfo
+            )
+        }
+
+        if (owner.equals("codeberg", ignoreCase = true) && codebergClient != null) {
+            val clean = repo.removePrefix("codeberg:").trim('/')
+            val cbOwner = clean.substringBefore('/')
+            val cbRepo = clean.substringAfter('/')
+            if (cbOwner.isNotBlank() && cbRepo.isNotBlank()) {
+                return@guarded codebergClient.getRepoDetail(cbOwner, cbRepo) ?: throw AppException.NotFound()
+            }
         }
 
         coroutineScope {

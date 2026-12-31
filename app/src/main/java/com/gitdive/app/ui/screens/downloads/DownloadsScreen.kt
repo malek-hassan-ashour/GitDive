@@ -85,14 +85,42 @@ import com.gitdive.app.ui.theme.TerminalBorder
 import com.gitdive.app.ui.theme.TerminalText
 import com.gitdive.app.util.Fmt
 
+import android.widget.Toast
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
+import com.gitdive.app.data.download.SilentInstallResult
+import com.gitdive.app.data.local.AppLanguage
+import com.gitdive.app.data.model.ApkSecurityReport
+import com.gitdive.app.data.model.AppUpdateItem
+import com.gitdive.app.data.model.PermissionRiskLevel
+import com.gitdive.app.ui.LocalAppLanguage
+import com.gitdive.app.util.ApkSecurityScanner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
 @Composable
 fun DownloadsScreen(container: AppContainer) {
     val vm: DownloadsViewModel = viewModel(factory = vmFactory {
-        DownloadsViewModel(container.downloads)
+        DownloadsViewModel(container.downloads, container.updateTracker)
     })
     val records by vm.records.collectAsState()
     val liveStats by vm.liveStats.collectAsState()
+    val updates by vm.updates.collectAsState()
+    val checkingUpdates by vm.checkingUpdates.collectAsState()
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
+    val language = LocalAppLanguage.current
+    val scope = rememberCoroutineScope()
+
+    var inspectedReport by remember { mutableStateOf<ApkSecurityReport?>(null) }
 
     var notifGranted by remember {
         mutableStateOf(DownloadNotificationHelper.hasNotificationPermission(context))
@@ -103,18 +131,107 @@ fun DownloadsScreen(container: AppContainer) {
         notifGranted = granted
     }
 
+    inspectedReport?.let { report ->
+        AlertDialog(
+            onDismissRequest = { inspectedReport = null },
+            shape = RoundedCornerShape(20.dp),
+            title = {
+                Text(
+                    text = strings.permissionsTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "${report.packageName} (${report.versionName})",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (report.dangerousPermissions.isEmpty()) {
+                        Text(
+                            text = strings.noDangerousPermissions,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else {
+                        report.dangerousPermissions.take(12).forEach { finding ->
+                            val riskColor = when (finding.risk) {
+                                PermissionRiskLevel.HIGH -> MaterialTheme.colorScheme.error
+                                PermissionRiskLevel.MEDIUM -> MaterialTheme.colorScheme.tertiary
+                                PermissionRiskLevel.LOW -> MaterialTheme.colorScheme.primary
+                            }
+                            Text(
+                                text = "• ${if (language == AppLanguage.ENGLISH) finding.labelEn else finding.labelAr}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = riskColor
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { inspectedReport = null }) {
+                    Text(strings.closeLabel)
+                }
+            }
+        )
+    }
+
     DownloadsScreenContent(
         records = records,
         liveStats = liveStats,
+        updates = updates,
+        checkingUpdates = checkingUpdates,
         showNotificationBanner = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifGranted,
         onRequestNotifications = {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         },
+        onCheckUpdates = {
+            vm.checkForUpdates { count ->
+                val msg = if (count == 0) strings.noUpdates else strings.updatesAvailableCount.format(count)
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        },
+        onUpdateAll = {
+            vm.updateAll { count ->
+                if (count > 0) {
+                    Toast.makeText(context, strings.updateAllQueued.format(count), Toast.LENGTH_SHORT).show()
+                }
+            }
+        },
         onPause = { vm.pause(it) },
         onResume = { vm.resume(it) },
-        onInstall = { vm.openVerified(it) },
+        onInstall = { record ->
+            vm.installWithPreferredMethod(record) { res ->
+                when (res) {
+                    is SilentInstallResult.Success -> Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                    is SilentInstallResult.FallbackToSystem -> {
+                        if (res.reason != "System installer selected") {
+                            Toast.makeText(context, strings.silentFallbackNotice, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    is SilentInstallResult.Failed -> Toast.makeText(context, res.error, Toast.LENGTH_SHORT).show()
+                }
+            }
+        },
+        onInspectPermissions = { record ->
+            val path = record.localFilePath ?: return@DownloadsScreenContent
+            scope.launch {
+                val report = withContext(Dispatchers.IO) {
+                    runCatching { ApkSecurityScanner.scanApkFile(context, File(path)) }.getOrNull()
+                }
+                if (report != null) {
+                    inspectedReport = report
+                } else {
+                    Toast.makeText(context, strings.errorGeneric, Toast.LENGTH_SHORT).show()
+                }
+            }
+        },
         onRemove = { vm.remove(it) }
     )
 }
@@ -123,11 +240,16 @@ fun DownloadsScreen(container: AppContainer) {
 fun DownloadsScreenContent(
     records: List<DownloadRecordEntity>,
     liveStats: Map<String, DownloadLiveStats> = emptyMap(),
+    updates: List<AppUpdateItem> = emptyList(),
+    checkingUpdates: Boolean = false,
     showNotificationBanner: Boolean = false,
     onRequestNotifications: () -> Unit = {},
+    onCheckUpdates: () -> Unit = {},
+    onUpdateAll: () -> Unit = {},
     onPause: (DownloadRecordEntity) -> Unit,
     onResume: (DownloadRecordEntity) -> Unit,
     onInstall: (DownloadRecordEntity) -> Unit,
+    onInspectPermissions: (DownloadRecordEntity) -> Unit = {},
     onRemove: (DownloadRecordEntity) -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -257,6 +379,88 @@ fun DownloadsScreenContent(
             }
         }
 
+        // Updates & "Update All" card
+        AppCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .testTag("updates_panel"),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = if (updates.isEmpty()) {
+                            strings.updatesSection
+                        } else {
+                            "${strings.updatesSection} (${updates.size})"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (checkingUpdates) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        TextButton(
+                            onClick = onCheckUpdates,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("check_updates_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.checkUpdates, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+                if (updates.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = updates.take(3).joinToString(" • ") {
+                            "${it.display} (${it.installedVersion} → ${it.latestVersion})"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = onUpdateAll,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("update_all_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "${strings.updateAll} (${updates.size})",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
         if (records.isEmpty()) {
             EmptyState(
                 icon = Icons.Rounded.Inbox,
@@ -264,7 +468,7 @@ fun DownloadsScreenContent(
                 body = strings.emptyDownloadsBody
             )
         } else {
-            LazyColumn(contentPadding = PaddingValues(top = 10.dp, bottom = 20.dp)) {
+            LazyColumn(contentPadding = PaddingValues(top = 6.dp, bottom = 20.dp)) {
                 items(records, key = { it.id }) { record ->
                     DownloadRow(
                         record = record,
@@ -273,6 +477,7 @@ fun DownloadsScreenContent(
                         onPause = { onPause(record) },
                         onResume = { onResume(record) },
                         onInstall = { onInstall(record) },
+                        onInspectPermissions = { onInspectPermissions(record) },
                         onRemove = { onRemove(record) }
                     )
                 }
@@ -323,6 +528,7 @@ private fun DownloadRow(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onInstall: () -> Unit,
+    onInspectPermissions: () -> Unit,
     onRemove: () -> Unit
 ) {
     var showLog by remember { mutableStateOf(false) }
@@ -596,6 +802,15 @@ private fun DownloadRow(
                         onClick = onInstall,
                         modifier = Modifier.testTag("install_verified_button")
                     )
+                    if (record.assetName.endsWith(".apk", ignoreCase = true) && !record.localFilePath.isNullOrBlank()) {
+                        ActionPill(
+                            icon = Icons.Rounded.Security,
+                            label = strings.inspectPermissions,
+                            primary = false,
+                            onClick = onInspectPermissions,
+                            modifier = Modifier.testTag("inspect_permissions_button")
+                        )
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 if (record.verificationLog.isNotBlank()) {

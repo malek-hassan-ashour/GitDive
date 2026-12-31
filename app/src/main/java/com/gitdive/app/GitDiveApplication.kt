@@ -15,9 +15,16 @@ import com.gitdive.app.data.download.DownloadEngine
 import com.gitdive.app.data.explore.HyperExploreEngine
 import com.gitdive.app.data.local.SettingsStore
 import com.gitdive.app.data.local.db.GitDiveDatabase
+import com.gitdive.app.data.remote.CloudIndexClient
+import com.gitdive.app.data.remote.ExodusPrivacyClient
 import com.gitdive.app.data.remote.FDroidClient
+import com.gitdive.app.data.remote.ForgejoClient
+import com.gitdive.app.data.remote.GitHubApiService
 import com.gitdive.app.data.remote.GitHubClient
+import com.gitdive.app.data.remote.GitHubSyncClient
+import com.gitdive.app.data.remote.IzzyOnDroidClient
 import com.gitdive.app.data.search.HyperSearchEngine
+import com.gitdive.app.data.update.UpdateTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -70,15 +77,29 @@ class AppContainer(application: Application) {
         }
     }
 
+    val gitHubApi: GitHubApiService = GitHubClient.create(
+        tokenProvider = { currentToken.ifBlank { null } },
+        rateLimiter = rateLimiter
+    )
+
+    val codebergClient: ForgejoClient = ForgejoClient.createCodeberg()
+
+    val izzyOnDroidClient: IzzyOnDroidClient = IzzyOnDroidClient(
+        multiLayerCache = multiLayerCache
+    )
+
+    val exodusClient: ExodusPrivacyClient = ExodusPrivacyClient(
+        multiLayerCache = multiLayerCache
+    )
+
     val repository: AppRepository = AppRepository(
-        api = GitHubClient.create(
-            tokenProvider = { currentToken.ifBlank { null } },
-            rateLimiter = rateLimiter
-        ),
+        api = gitHubApi,
         fdroidApi = FDroidClient.create(),
         multiLayerCache = multiLayerCache,
         rateLimiter = rateLimiter,
-        metrics = hyperMetrics
+        metrics = hyperMetrics,
+        codebergClient = codebergClient,
+        izzyOnDroidClient = izzyOnDroidClient
     )
 
     val hyperSearch: HyperSearchEngine = HyperSearchEngine(
@@ -92,6 +113,31 @@ class AppContainer(application: Application) {
         cache = multiLayerCache,
         metrics = hyperMetrics
     )
+
+    val cloudIndexClient: CloudIndexClient = CloudIndexClient(
+        multiLayerCache = multiLayerCache
+    )
+
+    val gitHubSyncClient: GitHubSyncClient = GitHubSyncClient(
+        api = gitHubApi,
+        library = library,
+        settings = settings
+    )
+
+    val updateTracker: UpdateTracker = UpdateTracker(
+        context = application,
+        repository = repository,
+        library = library,
+        downloads = downloads
+    )
+
+    init {
+        appScope.launch {
+            settings.settings.collect { current ->
+                UpdateTracker.schedulePeriodic(application, current.autoUpdateCheck)
+            }
+        }
+    }
 
     fun cacheSize(): Int = repository.cacheSize()
 

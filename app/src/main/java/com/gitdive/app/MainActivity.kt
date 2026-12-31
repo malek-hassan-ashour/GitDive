@@ -16,6 +16,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,9 +36,13 @@ import com.gitdive.app.ui.nav.GitDiveApp
 import com.gitdive.app.ui.stringsFor
 import com.gitdive.app.ui.theme.GitDiveTheme
 
+import com.gitdive.app.util.DeepLinkParser
+import com.gitdive.app.util.DeepLinkTarget
+
 class MainActivity : ComponentActivity() {
 
     private val openDownloadsSignal = mutableIntStateOf(0)
+    private val pendingDeepLink = mutableStateOf<Pair<String, String>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,7 +57,9 @@ class MainActivity : ComponentActivity() {
             RootContent(
                 container = container,
                 settings = current,
-                openDownloadsSignal = openDownloadsSignal.intValue
+                openDownloadsSignal = openDownloadsSignal.intValue,
+                pendingDeepLink = pendingDeepLink.value,
+                onDeepLinkConsumed = { pendingDeepLink.value = null }
             )
         }
     }
@@ -67,6 +74,17 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(DownloadNotificationHelper.EXTRA_OPEN_DOWNLOADS, false) == true) {
             intent.removeExtra(DownloadNotificationHelper.EXTRA_OPEN_DOWNLOADS)
             openDownloadsSignal.intValue++
+            return
+        }
+        if (intent?.action == Intent.ACTION_VIEW) {
+            val target = DeepLinkParser.parse(intent.data?.toString())
+            if (target != null) {
+                pendingDeepLink.value = when (target) {
+                    is DeepLinkTarget.GitHubRepo -> target.owner to target.repo
+                    is DeepLinkTarget.CodebergRepo -> "codeberg" to "${target.owner}/${target.repo}"
+                }
+                intent.data = null
+            }
         }
     }
 }
@@ -75,7 +93,9 @@ class MainActivity : ComponentActivity() {
 private fun RootContent(
     container: AppContainer,
     settings: AppSettings,
-    openDownloadsSignal: Int
+    openDownloadsSignal: Int,
+    pendingDeepLink: Pair<String, String>?,
+    onDeepLinkConsumed: () -> Unit
 ) {
     val strings = stringsFor(settings.language)
     val dark = when (settings.theme) {
@@ -120,7 +140,9 @@ private fun RootContent(
                 GitDiveApp(
                     container = container,
                     settings = settings,
-                    openDownloadsSignal = openDownloadsSignal
+                    openDownloadsSignal = openDownloadsSignal,
+                    pendingDeepLink = pendingDeepLink,
+                    onDeepLinkConsumed = onDeepLinkConsumed
                 )
             }
         }
