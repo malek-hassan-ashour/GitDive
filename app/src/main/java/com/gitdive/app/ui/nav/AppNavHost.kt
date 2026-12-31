@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -15,6 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -64,7 +67,22 @@ fun GitDiveApp(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val downloads by container.downloads.records.collectAsStateWithLifecycle(initialValue = emptyList())
+    // Only the two values the nav bar shows are derived here, so a download progress tick no
+    // longer recomposes the whole app shell (Scaffold + NavHost) on every byte written.
+    val downloadBadges by remember(container) {
+        container.downloads.records
+            .map { records ->
+                DownloadBadges(
+                    active = records.count {
+                        it.status == DownloadStatusCode.QUEUED ||
+                            it.status == DownloadStatusCode.RUNNING ||
+                            it.status == DownloadStatusCode.VERIFYING
+                    },
+                    hasVerified = records.any { it.status == DownloadStatusCode.VERIFIED }
+                )
+            }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = DownloadBadges.NONE)
     var homeScrollToTopSignal by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(openDownloadsSignal) {
@@ -80,12 +98,8 @@ fun GitDiveApp(
         }
     }
 
-    val activeDownloadCount = downloads.count {
-        it.status == DownloadStatusCode.QUEUED ||
-            it.status == DownloadStatusCode.RUNNING ||
-            it.status == DownloadStatusCode.VERIFYING
-    }
-    val hasVerifiedDownloads = downloads.any { it.status == DownloadStatusCode.VERIFIED }
+    val activeDownloadCount = downloadBadges.active
+    val hasVerifiedDownloads = downloadBadges.hasVerified
 
     val selectedIndex = when {
         currentRoute == Routes.HOME -> 0
@@ -281,5 +295,13 @@ private fun NavHostController.navigateTop(route: String) {
         popUpTo(graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true
         restoreState = true
+    }
+}
+
+/** Immutable badge values for the bottom bar, derived once per download-records change. */
+@Immutable
+private data class DownloadBadges(val active: Int, val hasVerified: Boolean) {
+    companion object {
+        val NONE = DownloadBadges(active = 0, hasVerified = false)
     }
 }
