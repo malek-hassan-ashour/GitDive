@@ -1349,8 +1349,8 @@ private fun MarkdownBlock(markdown: String) {
     val rendered by produceState<Spanned?>(initialValue = null, markdown) {
         value = withContext(Dispatchers.Default) {
             try {
-                val node = markwon.parse(markdown.take(60_000)) ?: return@withContext null
-                markwon.render(node)
+                val node = markwon.parse(markdown.take(60_000))
+                if (node == null) null else markwon.render(node)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -1373,8 +1373,8 @@ private fun MarkdownBlock(markdown: String) {
         update = { tv ->
             tv.setTextColor(textColor)
             tv.setLinkTextColor(linkColor)
-            val text = rendered ?: return@update
-            if (tv.tag != text) {
+            val text = rendered
+            if (text != null && tv.tag != text) {
                 tv.tag = text
                 tv.text = text
             }
