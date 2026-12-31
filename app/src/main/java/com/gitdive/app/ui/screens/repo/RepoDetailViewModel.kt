@@ -12,7 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 class RepoDetailViewModel(
     private val repository: AppRepository,
@@ -47,18 +47,28 @@ class RepoDetailViewModel(
 
     private var loadJob: Job? = null
 
+    /** Cache-first: the last snapshot renders immediately, the refresh replaces it in place. */
     fun load() {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            detail.value = UiState.Loading
-            detail.value = try {
-                withTimeout(20_000L) {
-                    UiState.Success(repository.getRepoDetail(owner, repo))
+            try {
+                withTimeoutOrNull(20_000L) {
+                    repository.repoDetailFlow(owner, repo).collect { emission ->
+                        val snapshot = emission.data
+                        if (snapshot != null) {
+                            detail.value = UiState.Success(snapshot)
+                            return@collect
+                        }
+                        val failure = emission.error ?: return@collect
+                        detail.value = UiState.Error((failure as? AppException) ?: AppException.Generic())
+                    }
+                }
+                // Nothing at all came back in time: stop showing a spinner forever.
+                if (detail.value is UiState.Loading) {
+                    detail.value = UiState.Error(AppException.Generic())
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                UiState.Error((e as? AppException) ?: AppException.Generic())
             }
         }
     }
