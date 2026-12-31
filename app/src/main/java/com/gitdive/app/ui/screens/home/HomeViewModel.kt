@@ -41,8 +41,15 @@ class HomeViewModel(private val repository: AppRepository) : ViewModel() {
                 repository.homeFeedFlow(forceRefresh = forceRefresh).collect { emission ->
                     val snapshot = emission.data
                     if (snapshot != null) {
-                        _featured.value = UiState.Success(snapshot.featured)
                         _trending.value = UiState.Success(snapshot.trending)
+                        // A null featured card means every candidate failed: getFeaturedApp only
+                        // returns null when there is nothing to try, and throws otherwise. Keep the
+                        // section honest instead of rendering a fake empty success.
+                        _featured.value = if (snapshot.featured != null) {
+                            UiState.Success(snapshot.featured)
+                        } else {
+                            UiState.Error((emission.error as? AppException) ?: AppException.Generic())
+                        }
                         return@collect
                     }
                     val failure = emission.error ?: return@collect
