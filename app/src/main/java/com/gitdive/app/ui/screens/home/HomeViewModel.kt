@@ -12,8 +12,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
 
+/**
+ * Home feed, cache-first.
+ *
+ * The first emission comes from the persisted snapshot (Room) so a warm start paints the
+ * featured card and the trending list without a spinner; the network refresh arrives behind
+ * it and replaces the content in place. A failed refresh keeps whatever is already on screen.
+ */
 class HomeViewModel(private val repository: AppRepository) : ViewModel() {
 
     private val _featured = MutableStateFlow<UiState<RepoCard?>>(UiState.Loading)
@@ -22,55 +28,36 @@ class HomeViewModel(private val repository: AppRepository) : ViewModel() {
     private val _trending = MutableStateFlow<UiState<List<RepoCard>>>(UiState.Loading)
     val trending: StateFlow<UiState<List<RepoCard>>> = _trending.asStateFlow()
 
-    private var featuredJob: Job? = null
-    private var trendingJob: Job? = null
+    private var feedJob: Job? = null
 
     init {
         refresh(forceRefresh = false)
     }
 
     fun refresh(forceRefresh: Boolean = true) {
-        loadFeatured(forceRefresh)
-        loadTrending(forceRefresh)
-    }
-
-    fun retryFeatured() = loadFeatured(forceRefresh = true)
-
-    fun retryTrending() = loadTrending(forceRefresh = true)
-
-    private fun loadFeatured(forceRefresh: Boolean) {
-        featuredJob?.cancel()
-        featuredJob = viewModelScope.launch {
-            _featured.value = UiState.Loading
-            _featured.value = try {
-                val card = withTimeout(15_000L) {
-                    repository.getFeaturedApp(forceRefresh = forceRefresh)
+        feedJob?.cancel()
+        feedJob = viewModelScope.launch {
+            try {
+                repository.homeFeedFlow(forceRefresh = forceRefresh).collect { emission ->
+                    val snapshot = emission.data
+                    if (snapshot != null) {
+                        _featured.value = UiState.Success(snapshot.featured)
+                        _trending.value = UiState.Success(snapshot.trending)
+                        return@collect
+                    }
+                    val failure = emission.error ?: return@collect
+                    val error = (failure as? AppException) ?: AppException.Generic()
+                    // Keep a section that already has content; only surface the error where there is none.
+                    if (_featured.value !is UiState.Success<*>) _featured.value = UiState.Error(error)
+                    if (_trending.value !is UiState.Success<*>) _trending.value = UiState.Error(error)
                 }
-                UiState.Success(card)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                val err = (e as? AppException) ?: AppException.Generic()
-                UiState.Error(err)
             }
         }
     }
 
-    private fun loadTrending(forceRefresh: Boolean) {
-        trendingJob?.cancel()
-        trendingJob = viewModelScope.launch {
-            _trending.value = UiState.Loading
-            _trending.value = try {
-                val list = withTimeout(15_000L) {
-                    repository.getTrendingRepos(forceRefresh = forceRefresh)
-                }
-                UiState.Success(list)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val err = (e as? AppException) ?: AppException.Generic()
-                UiState.Error(err)
-            }
-        }
-    }
+    fun retryFeatured() = refresh(forceRefresh = true)
+
+    fun retryTrending() = refresh(forceRefresh = true)
 }
