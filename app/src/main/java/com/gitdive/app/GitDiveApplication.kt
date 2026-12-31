@@ -11,6 +11,7 @@ import com.gitdive.app.data.core.HyperMetrics
 import com.gitdive.app.data.core.HyperNetwork
 import com.gitdive.app.data.core.HyperRateLimiter
 import com.gitdive.app.data.core.MultiLayerCache
+import com.gitdive.app.data.core.StartupPrefetcher
 import com.gitdive.app.data.download.DownloadEngine
 import com.gitdive.app.data.explore.HyperExploreEngine
 import com.gitdive.app.data.local.SettingsStore
@@ -113,6 +114,18 @@ class AppContainer(application: Application) {
         cache = multiLayerCache,
         metrics = hyperMetrics
     )
+
+    /** Warms the side screens in the background so they open with content, not a spinner. */
+    val startupPrefetcher: StartupPrefetcher = StartupPrefetcher(
+        repository = repository,
+        explore = hyperExplore
+    )
+
+    init {
+        appScope.launch {
+            startupPrefetcher.warm()
+        }
+    }
 
     val cloudIndexClient: CloudIndexClient = CloudIndexClient(
         multiLayerCache = multiLayerCache
