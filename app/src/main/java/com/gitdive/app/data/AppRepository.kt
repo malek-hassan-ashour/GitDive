@@ -1,5 +1,7 @@
 package com.gitdive.app.data
 
+import com.gitdive.app.data.core.CacheFirst
+import com.gitdive.app.data.core.CacheFirstEmission
 import com.gitdive.app.data.core.CachePolicy
 import com.gitdive.app.data.core.HyperMetrics
 import com.gitdive.app.data.core.HyperNetwork
@@ -18,6 +20,7 @@ import com.gitdive.app.data.model.FreshDiscoverResult
 import com.gitdive.app.data.model.GhAsset
 import com.gitdive.app.data.model.GhRelease
 import com.gitdive.app.data.model.GhRepo
+import com.gitdive.app.data.model.HomeFeedSnapshot
 import com.gitdive.app.data.model.ReleaseAsset
 import com.gitdive.app.data.model.ReleaseFull
 import com.gitdive.app.data.model.ReleaseLite
@@ -40,6 +43,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -101,6 +105,20 @@ class AppRepository(
         private const val FDROID_INDEX_TIMEOUT_MS = 12_000L
         private const val FDROID_INDEX_L2_KEY = "fdroid:index-v2:snapshot"
         private const val FDROID_REPO_BASE = "https://f-droid.org/repo"
+        private const val HOME_FEED_CACHE_KEY = "home:feed:v1"
+        private val HOME_FEED_POLICY = CachePolicy(
+            namespace = "home",
+            freshTtlMs = 5 * 60 * 1000L,       // 5 min fresh
+            staleTtlMs = 24 * 60 * 60 * 1000L  // 24 h offline/SWR fallback
+        )
+        private val REPO_DETAIL_POLICY = CachePolicy(
+            namespace = "repo-detail",
+            freshTtlMs = 10 * 60 * 1000L,
+            staleTtlMs = 24 * 60 * 60 * 1000L
+        )
+
+        private fun repoDetailCacheKey(owner: String, repo: String): String =
+            "repo-detail:${owner.lowercase()}/${repo.lowercase()}"
 
         private val GITHUB_URL_REGEX =
             Regex("""https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:/|$|\?|#)""")
@@ -1171,6 +1189,76 @@ class AppRepository(
                 fdroidInfo = fdroidInfo
             )
         }
+    }
+
+    /* -------------------- cache-first screen feeds -------------------- */
+
+    /**
+     * Home feed as a cache-first flow.
+     *
+     * Emission 1 comes from the persisted snapshot (L1 memory, then L2 Room `hyper_cache`), so a
+     * warm start paints the featured card and the trending list before any network call. The
+     * refresh then loads both sections concurrently and re-emits; a failed refresh never
+     * overwrites a good snapshot with an empty one.
+     */
+    fun homeFeedFlow(forceRefresh: Boolean = false): Flow<CacheFirstEmission<HomeFeedSnapshot>> =
+        CacheFirst.flow(
+            cache = multiLayerCache,
+            key = HOME_FEED_CACHE_KEY,
+            serializer = HomeFeedSnapshot.serializer(),
+            policy = HOME_FEED_POLICY,
+            forceRefresh = forceRefresh
+        ) {
+            coroutineScope {
+                val featuredDef = async { resultOf { getFeaturedApp(forceRefresh = forceRefresh) } }
+                val trendingDef = async { resultOf { getTrendingRepos(forceRefresh = forceRefresh) } }
+                val featured = featuredDef.await()
+                val trending = trendingDef.await()
+                val snapshot = HomeFeedSnapshot(
+                    featured = featured.getOrNull(),
+                    trending = trending.getOrNull().orEmpty(),
+                    cachedAtMs = System.currentTimeMillis()
+                )
+                if (snapshot.featured == null && snapshot.trending.isEmpty()) {
+                    val featuredError = featured.exceptionOrNull()
+                    val trendingError = trending.exceptionOrNull()
+                    // A rate limit is the actionable message when either provider hit one, so it
+                    // wins over a plain provider error from the other section.
+                    val rateLimited = featuredError is AppException.RateLimit ||
+                        trendingError is AppException.RateLimit
+                    if (rateLimited) throw AppException.RateLimit()
+                    (featuredError ?: trendingError)?.let { throw it }
+                }
+                snapshot
+            }
+        }
+
+    /**
+     * Repo detail (card + releases + README) as a cache-first flow: the last snapshot renders
+     * instantly, the network refresh replaces it in place.
+     */
+    fun repoDetailFlow(
+        owner: String,
+        repo: String,
+        forceRefresh: Boolean = false
+    ): Flow<CacheFirstEmission<RepoDetail>> =
+        CacheFirst.flow(
+            cache = multiLayerCache,
+            key = repoDetailCacheKey(owner, repo),
+            serializer = RepoDetail.serializer(),
+            policy = REPO_DETAIL_POLICY,
+            forceRefresh = forceRefresh
+        ) {
+            getRepoDetail(owner, repo)
+        }
+
+    /** Runs [block] and keeps the failure instead of throwing it, without swallowing cancellation. */
+    private suspend fun <T> resultOf(block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     private fun sortByRecency(items: List<RepoCard>, byCreated: Boolean): List<RepoCard> {

@@ -15,8 +15,10 @@ import com.gitdive.app.data.local.db.SearchHistoryDao
 import com.gitdive.app.data.local.db.SearchHistoryEntity
 import com.gitdive.app.data.model.ContentState
 import com.gitdive.app.data.model.RepoCard
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import com.gitdive.app.util.ObtainiumExporter
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -196,7 +198,8 @@ class LibraryRepository(
         )
     }
 
-    suspend fun exportObtainiumJson(): String {
+    /** Building the export JSON walks every follow and favourite: keep it off the main thread. */
+    suspend fun exportObtainiumJson(): String = withContext(Dispatchers.Default) {
         val entries = followDao.getAll().map { f ->
             ObtainiumExporter.fromRepoEntry(
                 id = f.id,
@@ -216,11 +219,11 @@ class LibraryRepository(
                 packageName = fav.packageName
             )
         }
-        return ObtainiumExporter.exportToJson(entries.distinctBy { it.url.lowercase() })
+        ObtainiumExporter.exportToJson(entries.distinctBy { it.url.lowercase() })
     }
 
     suspend fun importObtainiumJson(rawJson: String): Int {
-        val refs = ObtainiumExporter.parseImportedJson(rawJson)
+        val refs = withContext(Dispatchers.Default) { ObtainiumExporter.parseImportedJson(rawJson) }
         refs.forEach { ref ->
             followFromRef(
                 owner = ref.owner,
@@ -249,17 +252,19 @@ class LibraryRepository(
     suspend fun deleteDownload(id: String) = downloadRecordDao.deleteById(id)
     suspend fun clearDownloads() = downloadRecordDao.clearAll()
 
-    suspend fun exportLibraryJson(): String {
+    suspend fun exportLibraryJson(): String = withContext(Dispatchers.Default) {
         val payload = LibraryExportPayload(
             favorites = favoriteDao.getAll(),
             collections = collectionDao.getAll(),
             memberships = collectionDao.getAllCrossRefs()
         )
-        return json.encodeToString(payload)
+        json.encodeToString(payload)
     }
 
     suspend fun importLibraryJson(rawJson: String): LibraryImportResult {
-        val payload = json.decodeFromString<LibraryExportPayload>(rawJson)
+        val payload = withContext(Dispatchers.Default) {
+            json.decodeFromString<LibraryExportPayload>(rawJson)
+        }
         val validFavIds = payload.favorites.map { it.id }.toSet()
         val validColIds = payload.collections.map { it.id }.toSet()
 

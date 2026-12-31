@@ -122,6 +122,8 @@ data class RepoCard(
     val fdroidInfo: FDroidPackageInfo? = null
 )
 
+@Immutable
+@Serializable
 data class ReleaseAsset(
     val id: Long,
     val name: String,
@@ -132,6 +134,8 @@ data class ReleaseAsset(
     val sha256: String? = null
 )
 
+@Immutable
+@Serializable
 data class ReleaseFull(
     val id: Long,
     val tag: String,
@@ -143,6 +147,8 @@ data class ReleaseFull(
     val assets: List<ReleaseAsset>
 )
 
+@Immutable
+@Serializable
 data class RepoDetail(
     val card: RepoCard,
     val releases: List<ReleaseFull>,
@@ -150,6 +156,7 @@ data class RepoDetail(
     val fdroidInfo: FDroidPackageInfo? = card.fdroidInfo
 )
 
+@Immutable
 data class DiscoverData(
     val featured: RepoCard?,
     val trending: List<RepoCard>
